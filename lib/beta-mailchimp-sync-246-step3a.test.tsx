@@ -241,7 +241,11 @@ describe('manual trigger only, one guard, no second push path', () => {
   it('no cron entry points at the sync', () => {
     const vercel = JSON.parse(readFileSync(join(process.cwd(), 'vercel.json'), 'utf8'))
     const paths: string[] = vercel.crons.map((c: any) => c.path)
-    expect(paths.filter((p) => /mailchimp/i.test(p))).toEqual(['/api/cron/mailchimp-sweep'])
+    // 2026-11-28, FL-137/135 fix 1 (Kevin): the hourly retry of people an
+    // owner chose to send — through the one-person add only (next test).
+    expect(paths.filter((p) => /mailchimp/i.test(p))).toEqual(['/api/cron/mailchimp-sweep', '/api/cron/mailchimp-waiting'])
+    const waiting = readFileSync(join(process.cwd(), 'app/api/cron/mailchimp-waiting/route.ts'), 'utf8')
+    expect(waiting).not.toMatch(/mailchimp-sync|\/api\/mailchimp\/sync|method:\s*'POST'/)
     expect(paths.some((p) => /\/api\/mailchimp\/sync/.test(p))).toBe(false)
     const sweep = readFileSync(join(process.cwd(), 'app/api/cron/mailchimp-sweep/route.ts'), 'utf8')
     expect(sweep).not.toMatch(/mailchimp-sync|\/api\/mailchimp\/sync|method:\s*'POST'/)
@@ -259,7 +263,11 @@ describe('manual trigger only, one guard, no second push path', () => {
     // 2026-11-28, FL-137/135 (Kevin): ONE more door, on purpose — the
     // one-person add after an owner's choice (lib/nurture-mailchimp.ts calls
     // addOneLeadToMailchimp only, which holds every lock this file pins).
-    expect(hits.sort()).toEqual(['app/api/mailchimp/sync/route.ts', 'lib/mailchimp-sync.ts', 'lib/nurture-mailchimp.ts'].sort())
+    // 2026-11-28, FL-137/135 fix 1 (Kevin): and the hourly retry of those
+    // people (lib/mailchimp-waiting.ts), through addOneLeadToMailchimp only.
+    expect(hits.sort()).toEqual(['app/api/mailchimp/sync/route.ts', 'lib/mailchimp-sync.ts', 'lib/mailchimp-waiting.ts', 'lib/nurture-mailchimp.ts'].sort())
+    const w = readFileSync(join(process.cwd(), 'lib/mailchimp-waiting.ts'), 'utf8')
+    expect(w.match(/import\s*\{([^}]*)\}\s*from\s*'\.\/mailchimp-sync'/)![1].split(',').map((x) => x.trim()).sort()).toEqual(['ADD_ONE_WORDS', 'addOneLeadToMailchimp', 'type AddOneOutcome', 'type AddOneResult'])
   })
 })
 

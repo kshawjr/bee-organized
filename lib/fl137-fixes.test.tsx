@@ -139,3 +139,48 @@ describe('fix 3: after an Add, the list and its count update with no page refres
     expect(readFileSync('app/api/network/counts/route.ts', 'utf8')).toContain("{ refresh: request.nextUrl.searchParams.get('fresh') === '1' }")
   })
 })
+
+// ── fix 1 (2026-11-28): the waiting list on the Mailchimp screen ──────────
+import * as McScreen from '@/components/settings/MailchimpConnectionScreen'
+const WaitingPeople = (McScreen as any).WaitingPeople as React.FC<any>
+
+describe('fix 1: the Mailchimp screen lists who is waiting, why, and the give-up day', () => {
+  const people = [
+    { id: 'L1', name: 'Sophie Stephens', email: 'sophie@example.com', state: 'waiting', reason: 'signup_flows_live', why: 'A welcome journey is switched on in Mailchimp, and it would email them. Pause it first.', chosenAt: '2026-11-28T12:00:00Z', giveUpAt: '2026-12-28T12:00:00.000Z' },
+    { id: 'L2', name: 'Pat Lee', email: 'pat@example.com', state: 'gave_up', reason: 'mailchimp_unreadable', why: 'Mailchimp could not be checked just now.', chosenAt: '2026-10-20T12:00:00Z', giveUpAt: '2026-11-19T12:00:00.000Z' },
+  ]
+  it('shows the count, then each person with why and the day Bee Hub stops (reads once, GET only)', async () => {
+    const asked: any[] = []
+    const doFetch = async (u: string, i: any) => { asked.push([u, i]); return { ok: true, status: 200, json: async () => ({ people }) } }
+    const w = await mount(<WaitingPeople locationId={TEST_LOC} doFetch={doFetch} />)
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+    expect(w.host.querySelector('[data-testid="mc-waiting-line"]')!.textContent).toBe('1 person waiting to go to Mailchimp')
+    await click(w.host.querySelector('[data-testid="mc-waiting-toggle"]')!)
+    const rows = Array.from(w.host.querySelectorAll('[data-testid="mc-waiting-person"]'))
+    expect(rows).toHaveLength(2)
+    expect(rows[0].textContent).toContain('Sophie Stephens')
+    expect(rows[0].textContent).toContain('Why: A welcome journey is switched on in Mailchimp')
+    expect(rows[0].textContent).toContain('Pause the journey in Mailchimp and they go within the hour.')
+    expect(rows[0].textContent).toContain('Bee Hub tries again every hour until December 28, 2026, then stops.')
+    expect(rows[1].textContent).toContain('Bee Hub stopped trying on November 19, 2026. They were not sent.')
+    expect(asked).toHaveLength(1)
+    expect(asked[0][0]).toBe(`/api/mailchimp/waiting?location_id=${TEST_LOC}`)
+    expect(asked[0][1]?.method).toBeUndefined()
+    await w.done()
+  })
+  it('nobody waiting → nothing on screen', async () => {
+    const w = await mount(<WaitingPeople locationId={TEST_LOC} doFetch={async () => ({ ok: true, status: 200, json: async () => ({ people: [] }) })} />)
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+    expect(w.host.querySelector('[data-testid="mc-waiting"]')).toBeNull()
+    await w.done()
+  })
+  it('sits on the Mailchimp screen next to the refused list', () => {
+    const src = readFileSync('components/settings/MailchimpConnectionScreen.jsx', 'utf8')
+    expect(src).toMatch(/<WaitingPeople locationId=\{locationId\} doFetch=\{doFetch\} \/>\s*\{ov && Number\(ov\.refused_count\) > 0 && \(\s*<RefusedPeople/)
+  })
+  it('the dialog shows the keep-trying line on screen for a live journey', async () => {
+    await act(async () => { showMailchimpRefused({ name: 'Sophie Stephens', did: 'is in Nurturing', result: LIVE }) })
+    expect(dialog()!.querySelector('[data-later]')!.textContent).toContain('Bee Hub will keep trying every hour for 30 days')
+    await click(gotIt())
+  })
+})

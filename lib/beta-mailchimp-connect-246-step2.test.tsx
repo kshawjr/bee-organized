@@ -268,7 +268,7 @@ describe('the card renders the state it is in', () => {
     expect(container.querySelector('select')).toBeNull()
     const urls = fetchMock.mock.calls.map((c: any[]) => String(c[0]))
     expect(urls.filter((u: string) => u.includes('/audiences'))).toHaveLength(0)
-    expect(urls.filter((u: string) => !u.startsWith('/api/mailchimp/status?') && !u.startsWith('/api/mailchimp/overview?') && !u.startsWith('/api/mailchimp/import?available=1&') /* slice 7 (2026-11-26): read-only "is the import on here?" */)).toHaveLength(0)
+    expect(urls.filter((u: string) => !u.startsWith('/api/mailchimp/status?') && !u.startsWith('/api/mailchimp/overview?') && !u.startsWith('/api/mailchimp/import?available=1&') /* slice 7 (2026-11-26): read-only "is the import on here?" */ && !u.startsWith('/api/mailchimp/waiting?') /* FL-137/135 fix 1 (2026-11-28): read-only "who is waiting to go?" */)).toHaveLength(0)
     expect(fetchMock.mock.calls.filter((c: any[]) => c[1]?.method && c[1].method !== 'GET')).toHaveLength(0)
   })
 
@@ -289,7 +289,7 @@ describe('the card renders the state it is in', () => {
     expect(urls.filter((u: string) => u.includes('disconnect'))).toHaveLength(0)
     // The reads on mount: status, the overview, and (the guided set-up's rough
     // numbers, 2026-11-26) the two review screens' read-only answers.
-    expect(urls.filter((u: string) => !u.startsWith('/api/mailchimp/status?') && !u.startsWith('/api/mailchimp/overview?') && !u.startsWith('/api/mailchimp/import?') && !u.startsWith('/api/mailchimp/review?'))).toHaveLength(0)
+    expect(urls.filter((u: string) => !u.startsWith('/api/mailchimp/status?') && !u.startsWith('/api/mailchimp/overview?') && !u.startsWith('/api/mailchimp/import?') && !u.startsWith('/api/mailchimp/review?') && !u.startsWith('/api/mailchimp/waiting?') /* FL-137/135 fix 1 (2026-11-28), a GET */)).toHaveLength(0)
     expect(fetchMock.mock.calls.filter((c: any[]) => c[1]?.method && c[1].method !== 'GET')).toHaveLength(0)
   })
 

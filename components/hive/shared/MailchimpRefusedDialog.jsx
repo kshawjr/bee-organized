@@ -24,6 +24,7 @@
 import React, { useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { T } from './tokens'
+import { willKeepTrying, WAIT_DAYS } from '@/lib/mailchimp-wait-rules'
 
 // Outcomes that are NOT a refusal: sent, or already there (nothing to send),
 // or Mailchimp not open here (the box was never offered).
@@ -37,7 +38,11 @@ export function isMailchimpRefusal(result) {
 const quoteList = (names) => names.map((n) => `“${n}”`).join(names.length > 2 ? ', ' : ' and ')
 
 /** The words, worked out once (pure, so tests read them). */
+// Fix 1 (2026-11-28): for a reason that can clear up, Bee Hub keeps trying.
+const LATER = `Bee Hub will keep trying every hour for ${WAIT_DAYS} days and sends them once it can. You can see who is waiting under Settings › Connections › Mailchimp.`
+
 export function refusalWords({ name, did, result }) {
+  const later = willKeepTrying(result?.outcome) ? LATER : null
   const who = (name && String(name).trim()) || 'This person'
   const flows = Array.isArray(result?.flows) ? result.flows.filter(Boolean) : []
   if (result?.outcome === 'signup_flows_live') {
@@ -47,7 +52,8 @@ export function refusalWords({ name, did, result }) {
       why: flows.length
         ? `${flows.length === 1 ? 'A welcome journey is' : 'Welcome journeys are'} switched on in Mailchimp: ${quoteList(flows)}. Mailchimp would email them the moment they were added, so Bee Hub held them back.`
         : 'A welcome journey is switched on in Mailchimp. Mailchimp would email them the moment they were added, so Bee Hub held them back.',
-      todo: `To send them, pause ${flows.length === 1 ? 'that journey' : 'those journeys'} in Mailchimp first: go to Automations, open it by its name, and choose Pause.`,
+      todo: `To send them, pause ${flows.length === 1 ? 'that journey' : 'those journeys'} in Mailchimp: go to Automations, open it by its name, and choose Pause.`,
+      later,
     }
   }
   return {
@@ -55,6 +61,7 @@ export function refusalWords({ name, did, result }) {
     notSent: `${who} was not sent to Mailchimp.`,
     why: String(result?.words || '').replace(/^Not sent to Mailchimp( yet)?:\s*/i, '').replace(/^./, (c) => c.toUpperCase()) || 'Something went wrong. Nothing was changed in Mailchimp.',
     todo: null,
+    later,
   }
 }
 
@@ -70,6 +77,7 @@ export default function MailchimpRefusedDialog({ name, did, result, onClose }) {
         <div id="mcr-body" style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '14px', lineHeight: 1.5, color: T.ink.secondary }}>
           {w.did && <p data-did style={{ color: T.ink.primary, fontWeight: 500 }}>{w.did}</p>}
           <p data-not-sent>{w.notSent} {w.why}</p>
+          {w.later && <p data-later>{w.later}</p>}
           {w.todo && <p data-todo style={{ padding: '10px 12px', borderRadius: '10px', background: T.state.warning.bg, color: T.state.warning.deep }}>{w.todo}</p>}
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
