@@ -267,10 +267,13 @@ describe('manual trigger only, one guard, no second push path', () => {
     // addOneLeadToMailchimp only (which holds every lock this file pins):
     // the hourly adds for people past the Inbox (lib/mailchimp-waiting.ts)
     // and the Mailchimp icon's "put them back" (lib/mailchimp-icon.ts).
-    expect(hits.sort()).toEqual(['app/api/mailchimp/sync/route.ts', 'lib/mailchimp-icon.ts', 'lib/mailchimp-sync.ts', 'lib/mailchimp-waiting.ts'].sort())
+    // 2026-11-28 (Kevin): and the hourly tag refresh, which reads only the
+    // wanted status tags from here (liveStatusTags) and writes tags itself.
+    expect(hits.sort()).toEqual(['app/api/mailchimp/sync/route.ts', 'lib/mailchimp-icon.ts', 'lib/mailchimp-sync.ts', 'lib/mailchimp-tag-refresh.ts', 'lib/mailchimp-waiting.ts'].sort())
     const named = (f: string) => readFileSync(join(process.cwd(), f), 'utf8').match(/import\s*\{([^}]*)\}\s*from\s*'\.\/mailchimp-sync'/)![1].split(',').map((x) => x.trim()).sort()
     expect(named('lib/mailchimp-waiting.ts')).toEqual(['ADD_ONE_WORDS', 'addOneLeadToMailchimp', 'liveClientStatuses', 'type AddOneOutcome', 'type AddOneResult'])
     expect(named('lib/mailchimp-icon.ts')).toEqual(['addOneLeadToMailchimp', 'type AddOneResult'])
+    expect(named('lib/mailchimp-tag-refresh.ts')).toEqual(['liveStatusTags'])
   })
 })
 

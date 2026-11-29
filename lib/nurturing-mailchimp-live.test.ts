@@ -437,3 +437,106 @@ describe('two status tags, not one (Kevin, 2026-11-28): what they are to us, and
     expect(src).not.toMatch(/clientStatus: status/)
   })
 })
+
+import { refreshStatusTags, tagPlan, mergeWants } from './mailchimp-tag-refresh'
+
+describe('the tag refresh: both status tags kept current as people move, behind the tag lock', () => {
+  // Mailchimp with members' status and tags, and the flows.
+  function audience(members: Record<string, { status: string; tags: string[] }>, flows: { tagFlows?: Array<{ name: string; tag: string }>; other?: string[]; unreadable?: boolean } = {}) {
+    const { createHash } = require('crypto')
+    const byHash = (url: string) => Object.keys(members).find((e) => url.includes(createHash('md5').update(e).digest('hex')))
+    const writes: Array<{ email: string; tags: any[] }> = []
+    const fetchImpl = async (url: string, init: any) => {
+      const e = byHash(url)
+      if (init.method === 'GET') return e ? { status: 200, text: async () => JSON.stringify({ status: members[e].status, tags: members[e].tags.map((name, i) => ({ id: i, name })) }) } : { status: 404, text: async () => '{}' }
+      if (init.method === 'POST' && /\/tags$/.test(url) && e) {
+        const body = JSON.parse(init.body); writes.push({ email: e, tags: body.tags })
+        for (const t of body.tags) members[e].tags = t.status === 'active' ? [...members[e].tags, t.name] : members[e].tags.filter((x) => x !== t.name)
+        return { status: 204, text: async () => '' }
+      }
+      throw new Error(`unexpected ${init.method} ${url}`)
+    }
+    const flow = (name: string, start: string, tag: string | null) => ({ kind: 'journey', id: name, name, status: 'sending', live: true, start, startWords: start, tag, subjects: [] })
+    const all = [...(flows.tagFlows || []).map((f) => flow(f.name, 'tag', f.tag)), ...(flows.other || []).map((n) => flow(n, 'other', null))]
+    const readFlowsImpl = async () => flows.unreadable ? { ok: false, reason: 'request_failed', detail: 'x' } : ({ ok: true, flows: all, mustPause: all.filter((f) => f.start !== 'tag'), tagFlows: all.filter((f) => f.start === 'tag'), kevinConditional: [], signupFlows: [], fingerprint: 'f' })
+    return { members, writes, deps: (want: Record<string, any>, extra: any = {}) => ({ fetchImpl: fetchImpl as any, readFlowsImpl: readFlowsImpl as any, sleep: async () => {}, now: () => NOW, wantImpl: async () => want, ...extra }) }
+  }
+  const inMc = (id: string, over: any = {}) => person(id, { mailchimp_status: 'subscribed', ...over })
+
+  it('the plan touches only the five status tags', () => {
+    expect(tagPlan(['VIP', 'Never', 'Nurturing', 'New', 'Moving'], { buyer: 'Never', stage: 'Active' })).toEqual({ add: ['Active'], remove: ['Nurturing'] })
+    expect(tagPlan(['client', 'nurturing'], { buyer: 'Client', stage: 'Nurturing' })).toEqual({ add: [], remove: [] })
+    expect(tagPlan([], { buyer: 'Past client', stage: null })).toEqual({ add: ['Past client'], remove: [] })
+  })
+  it('two records, one address: the strongest fact wins', () => {
+    expect(mergeWants([{ buyer: 'Never', stage: 'Nurturing' }, { buyer: 'Client', stage: 'Active' }])).toEqual({ buyer: 'Client', stage: 'Active' })
+    expect(mergeWants([{ buyer: 'Past client', stage: 'Nurturing' }, { buyer: 'Never', stage: null }])).toEqual({ buyer: 'Past client', stage: 'Nurturing' })
+  })
+  it('a person who moved: Nurturing → Active, Never → Client, in one call; their other tags untouched', async () => {
+    world([inMc('A')])
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['VIP', 'Never', 'Nurturing', 'New'] } })
+    const r: any = await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Client', stage: 'Active' } }))
+    expect(mc.writes).toEqual([{ email: 'a@example.com', tags: [{ name: 'Client', status: 'active' }, { name: 'Active', status: 'active' }, { name: 'Never', status: 'inactive' }, { name: 'Nurturing', status: 'inactive' }] }])
+    expect(mc.members['a@example.com'].tags.sort()).toEqual(['Active', 'Client', 'New', 'VIP'])
+    expect(r).toMatchObject({ changed: 1, oldStatusTagsSeen: { New: 1 } })
+    expect(r.perTag).toMatchObject({ Client: { add: 1 }, Active: { add: 1 }, Never: { remove: 1 }, Nurturing: { remove: 1 } })
+    expect(lead('A').mailchimp_synced_at).toBe(iso(NOW))
+  })
+  it('already right: nothing is written', async () => {
+    world([inMc('A')])
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['Client', 'Nurturing'] } })
+    await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Client', stage: 'Nurturing' } }))
+    expect(mc.writes).toEqual([])
+  })
+  it('THE LOCK: a tag that would start a live journey is held back (named), and tried again next hour; removals still happen', async () => {
+    world([inMc('A')])
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['Never', 'Nurturing'] } }, { tagFlows: [{ name: 'Win-back series', tag: 'Active' }] })
+    const r: any = await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Never', stage: 'Active' } }))
+    expect(mc.writes).toEqual([{ email: 'a@example.com', tags: [{ name: 'Nurturing', status: 'inactive' }] }])
+    expect(r.perTag.Active).toEqual({ add: 0, remove: 0, heldBack: 1 })
+    expect(r.heldBackBy).toEqual({ Active: ['Win-back series'] })
+  })
+  it('a live flow that starts on something Bee Hub cannot name: no tag added or removed at all', async () => {
+    world([inMc('A')])
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['Never', 'Nurturing'] } }, { other: ['Enters segment: Hot'] })
+    const r: any = await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Client', stage: 'Active' } }))
+    expect(mc.writes).toEqual([])
+    expect(r.blockedBy).toEqual(['Enters segment: Hot'])
+    expect(r.perTag.Client.heldBack + r.perTag.Nurturing.heldBack).toBe(2)
+  })
+  it('flows unreadable: nothing is changed', async () => {
+    world([inMc('A')])
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: [] } }, { unreadable: true })
+    expect(await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Never', stage: 'Nurturing' } }))).toEqual({ ok: false, reason: 'mailchimp_unreadable' })
+    expect(mc.writes).toEqual([])
+  })
+  it('unsubscribed, cleaned, archived or missing in Mailchimp: left exactly as they are', async () => {
+    world([inMc('U'), inMc('C'), inMc('R'), inMc('M')])
+    const mc = audience({ 'u@example.com': { status: 'unsubscribed', tags: [] }, 'c@example.com': { status: 'cleaned', tags: [] }, 'r@example.com': { status: 'archived', tags: [] } })
+    const w = { buyer: 'Never', stage: 'Nurturing' }
+    const r: any = await refreshStatusTags(TEST_LOC, mc.deps({ U: w, C: w, R: w, M: w }))
+    expect(mc.writes).toEqual([]); expect(r.leftAlone).toBe(4)
+  })
+  it('a greyed icon, junk, the Recycle Bin, or someone not in Mailchimp is never looked at', async () => {
+    world([inMc('G', { mailchimp_choice: 'out', mailchimp_choice_at: iso(NOW), mailchimp_choice_how: 'icon' }), inMc('J', { is_junk: true }), inMc('B', { archived_at: iso(NOW) }), person('N')])
+    const r: any = await refreshStatusTags(TEST_LOC, audience({}).deps({}))
+    expect(r.looked).toBe(0)
+  })
+  it('only where the set-up is finished', async () => {
+    world([inMc('A')], { mailchimp_first_sync_at: null })
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: [] } })
+    expect(await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Never', stage: 'Nurturing' } }))).toEqual({ ok: false, reason: 'not_ready' })
+  })
+  it('a dry run reads only: same counts, no Mailchimp write, no Bee Hub write', async () => {
+    world([inMc('A')])
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['Never', 'Nurturing'] } })
+    const r: any = await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Client', stage: 'Active' } }, { dryRun: true }))
+    expect(r).toMatchObject({ dryRun: true, changed: 1 })
+    expect(r.perTag.Client.add).toBe(1)
+    expect(mc.writes).toEqual([]); expect(h.updates).toEqual([])
+  })
+  it('the hourly job runs it after the adds', () => {
+    const src = readFileSync('app/api/cron/mailchimp-adds/route.ts', 'utf8')
+    expect(src.indexOf('runMailchimpAdds(id)')).toBeLessThan(src.indexOf('refreshStatusTags(id)'))
+  })
+})

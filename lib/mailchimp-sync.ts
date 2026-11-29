@@ -635,17 +635,22 @@ async function loadRowsAndTags(db: any, ids: string[], nowMs: number): Promise<{
   const { rowsById, tagsById } = await loadRowsAndTagsWithStatus(db, ids, nowMs)
   return { rowsById, tagsById }
 }
+/** Each record's two status tags as they should be now (lib/mailchimp-status-tags.ts). Reads only. */
+export async function liveStatusTags(db: any, ids: string[], nowMs: number): Promise<Record<string, { buyer: string; stage: string | null }>> {
+  return (await loadRowsAndTagsWithStatus(db, ids, nowMs)).statusTagsById
+}
 /** Each record's live client status (New/Attempting = still in the Inbox). Reads only. */
 export async function liveClientStatuses(db: any, ids: string[], nowMs: number): Promise<Record<string, string>> {
   return (await loadRowsAndTagsWithStatus(db, ids, nowMs)).statusById
 }
 // The same, plus each record's live client status (the one-person add reads
 // it to refuse anyone who is still a request).
-async function loadRowsAndTagsWithStatus(db: any, ids: string[], nowMs: number): Promise<{ rowsById: Record<string, any>; tagsById: Record<string, string[]>; statusById: Record<string, string> }> {
+async function loadRowsAndTagsWithStatus(db: any, ids: string[], nowMs: number): Promise<{ rowsById: Record<string, any>; tagsById: Record<string, string[]>; statusById: Record<string, string>; statusTagsById: Record<string, { buyer: string; stage: string | null }> }> {
   const rowsById: Record<string, any> = {}
   const tagsById: Record<string, string[]> = {}
   const statusById: Record<string, string> = {}
-  if (!ids.length) return { rowsById, tagsById, statusById }
+  const statusTagsById: Record<string, { buyer: string; stage: string | null }> = {}
+  if (!ids.length) return { rowsById, tagsById, statusById, statusTagsById }
   const openIds = new Set<string>()
   const wonIds = new Set<string>()
   const engagementCounts: Record<string, number> = {}
@@ -723,9 +728,10 @@ async function loadRowsAndTagsWithStatus(db: any, ids: string[], nowMs: number):
     })
     const buyer = buyerTag({ won: wonIds.has(id), paidAmount: row.paid_amount })
     const stage = stageTag(nurturingVerdict(row, folded))
+    statusTagsById[id] = { buyer, stage }
     tagsById[id] = buildMemberTags({ projectType: row.project_type, source: row.source, buyer, stage, leadTags: labelsByLead[id] || [] })
   }
-  return { rowsById, tagsById, statusById }
+  return { rowsById, tagsById, statusById, statusTagsById }
 }
 
 // ═════════════════════════════════════════════════════════════════════════
