@@ -438,7 +438,7 @@ describe('two status tags, not one (Kevin, 2026-11-28): what they are to us, and
   })
 })
 
-import { refreshStatusTags, tagPlan, mergeWants } from './mailchimp-tag-refresh'
+import { refreshStatusTags, tagPlan, mergeWants, OLD_STATUS_TAGS } from './mailchimp-tag-refresh'
 
 describe('the tag refresh: both status tags kept current as people move, behind the tag lock', () => {
   // Mailchimp with members' status and tags, and the flows.
@@ -468,17 +468,22 @@ describe('the tag refresh: both status tags kept current as people move, behind 
     expect(tagPlan(['client', 'nurturing'], { buyer: 'Client', stage: 'Nurturing' })).toEqual({ add: [], remove: [] })
     expect(tagPlan([], { buyer: 'Past client', stage: null })).toEqual({ add: ['Past client'], remove: [] })
   })
-  it('two records, one address: the strongest fact wins', () => {
-    expect(mergeWants([{ buyer: 'Never', stage: 'Nurturing' }, { buyer: 'Client', stage: 'Active' }])).toEqual({ buyer: 'Client', stage: 'Active' })
-    expect(mergeWants([{ buyer: 'Past client', stage: 'Nurturing' }, { buyer: 'Never', stage: null }])).toEqual({ buyer: 'Past client', stage: 'Nurturing' })
+  it('a status tag that is also their own Bee Hub tag (393 have project type "Client") is never removed', () => {
+    expect(tagPlan(['Client', 'Website', 'Attempting'], { buyer: 'Never', stage: 'Nurturing', own: ['Client', 'Website'] })).toEqual({ add: ['Never', 'Nurturing'], remove: [] })
+    expect(tagPlan(['Client'], { buyer: 'Never', stage: null, own: [] })).toEqual({ add: ['Never'], remove: ['Client'] })
   })
-  it('a person who moved: Nurturing → Active, Never → Client, in one call; their other tags untouched', async () => {
+  it('two records, one address: the strongest fact wins', () => {
+    expect(mergeWants([{ buyer: 'Never', stage: 'Nurturing', own: ['VIP'] }, { buyer: 'Client', stage: 'Active', own: ['New'] }])).toEqual({ buyer: 'Client', stage: 'Active', own: ['VIP', 'New'] })
+    expect(mergeWants([{ buyer: 'Past client', stage: 'Nurturing' }, { buyer: 'Never', stage: null }])).toEqual({ buyer: 'Past client', stage: 'Nurturing', own: [] })
+  })
+  it('a person who moved: Nurturing → Active, Never → Client, and the old "New" cleared, in one call; their own tags untouched', async () => {
     world([inMc('A')])
     const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['VIP', 'Never', 'Nurturing', 'New'] } })
-    const r: any = await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Client', stage: 'Active' } }))
-    expect(mc.writes).toEqual([{ email: 'a@example.com', tags: [{ name: 'Client', status: 'active' }, { name: 'Active', status: 'active' }, { name: 'Never', status: 'inactive' }, { name: 'Nurturing', status: 'inactive' }] }])
-    expect(mc.members['a@example.com'].tags.sort()).toEqual(['Active', 'Client', 'New', 'VIP'])
+    const r: any = await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Client', stage: 'Active', own: ['VIP'] } }))
+    expect(mc.writes).toEqual([{ email: 'a@example.com', tags: [{ name: 'Client', status: 'active' }, { name: 'Active', status: 'active' }, { name: 'Never', status: 'inactive' }, { name: 'Nurturing', status: 'inactive' }, { name: 'New', status: 'inactive' }] }])
+    expect(mc.members['a@example.com'].tags.sort()).toEqual(['Active', 'Client', 'VIP'])
     expect(r).toMatchObject({ changed: 1, oldStatusTagsSeen: { New: 1 } })
+    expect(r.oldCleared.New).toEqual({ add: 0, remove: 1, heldBack: 0 })
     expect(r.perTag).toMatchObject({ Client: { add: 1 }, Active: { add: 1 }, Never: { remove: 1 }, Nurturing: { remove: 1 } })
     expect(lead('A').mailchimp_synced_at).toBe(iso(NOW))
   })
@@ -534,6 +539,48 @@ describe('the tag refresh: both status tags kept current as people move, behind 
     expect(r).toMatchObject({ dryRun: true, changed: 1 })
     expect(r.perTag.Client.add).toBe(1)
     expect(mc.writes).toEqual([]); expect(h.updates).toEqual([])
+  })
+  it('old single-status tags: exactly New, Attempting, Past, no_contact, spelled as Bee Hub sent them', async () => {
+    world([inMc('A')])
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['Never', 'Nurturing', 'Attempting', 'Past', 'no_contact', 'new client', 'NEW', 'Past Clients', 'Moving'] } })
+    const r: any = await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Never', stage: 'Nurturing', own: ['Moving'] } }))
+    expect(mc.writes[0].tags).toEqual([{ name: 'Attempting', status: 'inactive' }, { name: 'Past', status: 'inactive' }, { name: 'no_contact', status: 'inactive' }])
+    expect(mc.members['a@example.com'].tags.sort()).toEqual(['Moving', 'NEW', 'Never', 'Nurturing', 'Past Clients', 'new client'])
+    expect(r.oldCleared).toMatchObject({ Attempting: { remove: 1 }, Past: { remove: 1 }, no_contact: { remove: 1 }, New: { remove: 0 } })
+  })
+  it('never an owner\'s tag: the person\'s own Bee Hub tag, project type or source by that name is kept', async () => {
+    world([inMc('A')])
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['Never', 'Nurturing', 'New', 'Attempting'] } })
+    await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Never', stage: 'Nurturing', own: ['new'] } }))
+    expect(mc.writes[0].tags).toEqual([{ name: 'Attempting', status: 'inactive' }])
+  })
+  it('never an owner\'s tag: a tag by that name in Bee Hub\'s own tag list (corporate or this location) keeps it everywhere', async () => {
+    world([inMc('A')])
+    h.tables.lookups = [{ category: 'tags', label: 'New', location_id: null, is_active: true }, { category: 'tags', label: 'Past', location_id: 'some-other-location', is_active: true }]
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['Never', 'Nurturing', 'New', 'Past'] } })
+    const r: any = await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Never', stage: 'Nurturing', own: [] } }))
+    expect(r.oldKept).toEqual(['New'])
+    expect(mc.writes[0].tags).toEqual([{ name: 'Past', status: 'inactive' }]) // another location's "Past" is not this location's tag
+  })
+  it('through the real loader: a person tagged "New" in Bee Hub keeps "New" in Mailchimp', async () => {
+    world([inMc('A'), inMc('B')])
+    h.tables.lead_tags = [{ lead_id: 'A', tag_lookup_id: 't-new' }]
+    h.tables.lookups = [{ id: 't-new', label: 'New', category: 'legacy', location_id: null }] // not in the tag list, so only A's own tag protects it
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['Never', 'Nurturing', 'New'] }, 'b@example.com': { status: 'subscribed', tags: ['Never', 'Nurturing', 'New'] } })
+    const d: any = mc.deps({}); delete d.wantImpl
+    await refreshStatusTags(TEST_LOC, d)
+    expect(mc.members['a@example.com'].tags).toContain('New')
+    expect(mc.members['b@example.com'].tags).not.toContain('New')
+  })
+  it('old tags are behind the same lock: a live flow Bee Hub cannot name stops their clearing too', async () => {
+    world([inMc('A')])
+    const mc = audience({ 'a@example.com': { status: 'subscribed', tags: ['Never', 'Nurturing', 'Attempting'] } }, { other: ['Enters segment: Hot'] })
+    const r: any = await refreshStatusTags(TEST_LOC, mc.deps({ A: { buyer: 'Never', stage: 'Nurturing', own: [] } }))
+    expect(mc.writes).toEqual([])
+    expect(r.oldCleared.Attempting).toEqual({ add: 0, remove: 0, heldBack: 1 })
+  })
+  it('the old list is every value the single tag ever sent, minus the three the new tags reuse', () => {
+    expect([...OLD_STATUS_TAGS, 'Nurturing', 'Active', 'Client'].sort()).toEqual(['Active', 'Attempting', 'Client', 'New', 'Nurturing', 'Past', 'no_contact'].sort())
   })
   it('the hourly job runs it after the adds', () => {
     const src = readFileSync('app/api/cron/mailchimp-adds/route.ts', 'utf8')

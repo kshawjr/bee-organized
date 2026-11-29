@@ -636,7 +636,7 @@ async function loadRowsAndTags(db: any, ids: string[], nowMs: number): Promise<{
   return { rowsById, tagsById }
 }
 /** Each record's two status tags as they should be now (lib/mailchimp-status-tags.ts). Reads only. */
-export async function liveStatusTags(db: any, ids: string[], nowMs: number): Promise<Record<string, { buyer: string; stage: string | null }>> {
+export async function liveStatusTags(db: any, ids: string[], nowMs: number): Promise<Record<string, { buyer: string; stage: string | null; own: string[] }>> {
   return (await loadRowsAndTagsWithStatus(db, ids, nowMs)).statusTagsById
 }
 /** Each record's live client status (New/Attempting = still in the Inbox). Reads only. */
@@ -645,11 +645,11 @@ export async function liveClientStatuses(db: any, ids: string[], nowMs: number):
 }
 // The same, plus each record's live client status (the one-person add reads
 // it to refuse anyone who is still a request).
-async function loadRowsAndTagsWithStatus(db: any, ids: string[], nowMs: number): Promise<{ rowsById: Record<string, any>; tagsById: Record<string, string[]>; statusById: Record<string, string>; statusTagsById: Record<string, { buyer: string; stage: string | null }> }> {
+async function loadRowsAndTagsWithStatus(db: any, ids: string[], nowMs: number): Promise<{ rowsById: Record<string, any>; tagsById: Record<string, string[]>; statusById: Record<string, string>; statusTagsById: Record<string, { buyer: string; stage: string | null; own: string[] }> }> {
   const rowsById: Record<string, any> = {}
   const tagsById: Record<string, string[]> = {}
   const statusById: Record<string, string> = {}
-  const statusTagsById: Record<string, { buyer: string; stage: string | null }> = {}
+  const statusTagsById: Record<string, { buyer: string; stage: string | null; own: string[] }> = {}
   if (!ids.length) return { rowsById, tagsById, statusById, statusTagsById }
   const openIds = new Set<string>()
   const wonIds = new Set<string>()
@@ -728,7 +728,9 @@ async function loadRowsAndTagsWithStatus(db: any, ids: string[], nowMs: number):
     })
     const buyer = buyerTag({ won: wonIds.has(id), paidAmount: row.paid_amount })
     const stage = stageTag(nurturingVerdict(row, folded))
-    statusTagsById[id] = { buyer, stage }
+    // own: the person's other tags Bee Hub sends (project type, source, their
+    // own tag labels) — the refresh never clears an old status tag that is one of these.
+    statusTagsById[id] = { buyer, stage, own: [row.project_type, row.source, ...(labelsByLead[id] || [])].filter((t): t is string => typeof t === 'string' && !!t.trim()).map((t) => t.trim()) }
     tagsById[id] = buildMemberTags({ projectType: row.project_type, source: row.source, buyer, stage, leadTags: labelsByLead[id] || [] })
   }
   return { rowsById, tagsById, statusById, statusTagsById }

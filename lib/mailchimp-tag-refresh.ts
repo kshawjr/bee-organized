@@ -26,6 +26,21 @@
 //     Bee Hub can't name ("other": a segment, a date, a tag REMOVED…), no tag
 //     is added or removed at that location at all, because a tag change could
 //     be what starts it.
+//   · THE OLD SINGLE-STATUS TAGS (Kevin, 2026-11-28): Bee Hub used to send ONE
+//     status tag, from this exact list — New, Attempting, Nurturing, Active,
+//     Client, Past, no_contact (every value components/hive/shared/
+//     clientStatus.js ever returned, checked in git from 0f35def on). Nurturing,
+//     Active and Client are the new tags' own names and are kept current
+//     above. The other four — OLD_STATUS_TAGS — are removed, but only:
+//       · spelled exactly as Bee Hub sent them (same capitals), and
+//       · never when that name is one of the person's own Bee Hub tags,
+//         project type or source (Bee Hub sends those too), and
+//       · never anywhere while Bee Hub's own tag list (lookups, category
+//         'tags') has a tag by that name, corporate or this location's —
+//         then it is a tag an owner made, not a status.
+//     Mailchimp itself does not record who made a tag: a tag an owner typed
+//     in Mailchimp by hand with exactly one of these four names can't be told
+//     apart, and would be cleared.
 //   · Two Bee Hub records with one address: the strongest fact wins
 //     (Client over Past client over Never; Active over Nurturing).
 //
@@ -42,6 +57,7 @@ import { emailKey } from './mailchimp-rules'
 import { memberHash } from './mailchimp-member-archive'
 import { locationReady } from './mailchimp-waiting'
 import { BUYER_TAGS, STAGE_TAGS } from './mailchimp-status-tags'
+import { TAG_CATEGORY } from './tags'
 
 export const REFRESH_BATCH = 200
 export const STATUS_TAGS: readonly string[] = [...BUYER_TAGS, ...STAGE_TAGS]
@@ -61,30 +77,46 @@ type Deps = {
 export type TagCount = { add: number; remove: number; heldBack: number }
 export type RefreshReport =
   | { ok: true; dryRun: boolean; looked: number; addresses: number; subscribed: number; leftAlone: number; unreadable: number; changed: number; failed: number;
-      perTag: Record<string, TagCount>; blockedBy: string[]; heldBackBy: Record<string, string[]>; oldStatusTagsSeen: Record<string, number> }
+      perTag: Record<string, TagCount>; oldCleared: Record<string, TagCount>; oldKept: string[]; blockedBy: string[]; heldBackBy: Record<string, string[]>; oldStatusTagsSeen: Record<string, number> }
   | { ok: false; reason: 'not_open' | 'not_ready' | 'read_failed' | 'mailchimp_unreadable' }
 
-/** Pure: what to add and remove for one contact. */
-export function tagPlan(have: readonly string[], want: { buyer: string; stage: string | null }) {
+/**
+ * Pure: what to add and remove for one contact. A status tag is NEVER removed
+ * when the same name is one of the person's own Bee Hub tags, project type or
+ * source (want.own) — found 2026-11-28: 393 live records have the project
+ * type "Client", which Bee Hub also sends as a tag, so "Client" on them may
+ * mean their project, not a won card.
+ */
+export function tagPlan(have: readonly string[], want: { buyer: string; stage: string | null; own?: readonly string[] }) {
   const haveStatus = new Set(have.map((t) => IS_STATUS.get(String(t).trim().toLowerCase())).filter(Boolean) as string[])
   const wantSet = new Set([want.buyer, want.stage].filter(Boolean) as string[])
+  const mine = new Set((want.own || []).map((t) => t.trim().toLowerCase()))
   return {
     add: Array.from(wantSet).filter((t) => !haveStatus.has(t)),
-    remove: Array.from(haveStatus).filter((t) => !wantSet.has(t)),
+    remove: Array.from(haveStatus).filter((t) => !wantSet.has(t) && !mine.has(t.toLowerCase())),
   }
 }
 
-/** Pure: two records, one address — the strongest fact wins. */
-export function mergeWants(ws: Array<{ buyer: string; stage: string | null }>) {
+/** Pure: two records, one address — the strongest fact wins; their own tags are pooled. */
+export function mergeWants(ws: Array<{ buyer: string; stage: string | null; own?: string[] }>) {
   let buyer = 'Never', stage: string | null = null
+  const own: string[] = []
   for (const w of ws) {
+    own.push(...(w.own || []))
     if ((BUYER_RANK[w.buyer] || 0) > (BUYER_RANK[buyer] || 0)) buyer = w.buyer
     if (w.stage === 'Active' || (w.stage === 'Nurturing' && stage !== 'Active')) stage = w.stage
   }
-  return { buyer, stage }
+  return { buyer, stage, own }
 }
 
-const OLD_STATUS = new Set(['new', 'attempting', 'past', 'no_contact'])
+/** The single-status tag's values that are not one of the new tags' names. Exact spelling. */
+export const OLD_STATUS_TAGS: readonly string[] = ['New', 'Attempting', 'Past', 'no_contact']
+
+/** Pure: the old status tags to clear from one contact. */
+export function oldTagsToClear(have: readonly string[], own: readonly string[], ownerNames: ReadonlySet<string>): string[] {
+  const mine = new Set(own.map((t) => t.trim().toLowerCase()))
+  return OLD_STATUS_TAGS.filter((t) => have.includes(t) && !mine.has(t.toLowerCase()) && !ownerNames.has(t.toLowerCase()))
+}
 
 export async function refreshStatusTags(locationUuid: string, deps: Deps = {}): Promise<RefreshReport> {
   const db = deps.db || supabaseService
@@ -114,7 +146,8 @@ export async function refreshStatusTags(locationUuid: string, deps: Deps = {}): 
   if (error) return { ok: false, reason: 'read_failed' }
 
   const perTag: Record<string, TagCount> = Object.fromEntries(STATUS_TAGS.map((t) => [t, { add: 0, remove: 0, heldBack: 0 }]))
-  const report = { ok: true as const, dryRun, looked: (people || []).length, addresses: 0, subscribed: 0, leftAlone: 0, unreadable: 0, changed: 0, failed: 0, perTag, blockedBy: [] as string[], heldBackBy: {} as Record<string, string[]>, oldStatusTagsSeen: {} as Record<string, number> }
+  const oldCleared: Record<string, TagCount> = Object.fromEntries(OLD_STATUS_TAGS.map((t) => [t, { add: 0, remove: 0, heldBack: 0 }]))
+  const report = { ok: true as const, dryRun, looked: (people || []).length, addresses: 0, subscribed: 0, leftAlone: 0, unreadable: 0, changed: 0, failed: 0, perTag, oldCleared, oldKept: [] as string[], blockedBy: [] as string[], heldBackBy: {} as Record<string, string[]>, oldStatusTagsSeen: {} as Record<string, number> }
   if (!people?.length) return report
 
   // THE LOCK, read live once for this location, this run.
@@ -125,6 +158,12 @@ export async function refreshStatusTags(locationUuid: string, deps: Deps = {}): 
   report.blockedBy = flows.flows.filter((f) => f.live && f.start === 'other').map((f) => f.name)
   const blocked = report.blockedBy.length > 0
 
+  // Owner-made tag names in Bee Hub's own tag list: an old status name that is
+  // also one of these is never cleared, anywhere.
+  const { data: lk, error: lkErr } = await db.from('lookups').select('label, location_id, is_active').eq('category', TAG_CATEGORY)
+  if (lkErr) return { ok: false, reason: 'read_failed' }
+  const ownerNames = new Set<string>((lk || []).filter((t: any) => !t.location_id || t.location_id === locationUuid).map((t: any) => String(t.label || '').trim().toLowerCase()).filter((l: string) => OLD_STATUS_TAGS.some((o) => o.toLowerCase() === l)))
+  report.oldKept = OLD_STATUS_TAGS.filter((t) => ownerNames.has(t.toLowerCase()))
   const want = await wantOf(db, people.map((p: any) => p.id), now)
   const byKey = new Map<string, { email: string; ids: string[] }>()
   for (const p of people) {
@@ -150,9 +189,11 @@ export async function refreshStatusTags(locationUuid: string, deps: Deps = {}): 
     if (body?.status !== 'subscribed') { report.leftAlone++; continue }
     report.subscribed++
     const have: string[] = (Array.isArray(body?.tags) ? body.tags : []).map((t: any) => String(t?.name || ''))
-    for (const t of have) { const l = t.trim().toLowerCase(); if (OLD_STATUS.has(l)) report.oldStatusTagsSeen[t] = (report.oldStatusTagsSeen[t] || 0) + 1 }
-    const plan = tagPlan(have, mergeWants(g.ids.map((id) => want[id])))
-    if (!plan.add.length && !plan.remove.length) continue
+    for (const t of have) if (OLD_STATUS_TAGS.some((o) => o.toLowerCase() === t.trim().toLowerCase())) report.oldStatusTagsSeen[t] = (report.oldStatusTagsSeen[t] || 0) + 1
+    const merged = mergeWants(g.ids.map((id) => want[id]))
+    const plan = tagPlan(have, merged)
+    const old = oldTagsToClear(have, merged.own, ownerNames)
+    if (!plan.add.length && !plan.remove.length && !old.length) continue
     const adds: string[] = [], removes: string[] = []
     for (const t of plan.add) {
       const starts = startsOnTag.get(t.toLowerCase())
@@ -163,20 +204,27 @@ export async function refreshStatusTags(locationUuid: string, deps: Deps = {}): 
       if (blocked) { perTag[t].heldBack++; continue }
       removes.push(t)
     }
-    if (!adds.length && !removes.length) continue
+    const oldGone: string[] = []
+    for (const t of old) {
+      if (blocked) { oldCleared[t].heldBack++; continue }
+      oldGone.push(t)
+    }
+    if (!adds.length && !removes.length && !oldGone.length) continue
     for (const t of adds) perTag[t].add++
     for (const t of removes) perTag[t].remove++
+    for (const t of oldGone) oldCleared[t].remove++
     report.changed++
     if (dryRun) continue
     let w: any
     try {
       w = await doFetch(`${listPath}${memberHash(k)}/tags`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, cache: 'no-store',
-        body: JSON.stringify({ tags: [...adds.map((name) => ({ name, status: 'active' })), ...removes.map((name) => ({ name, status: 'inactive' }))] }) })
+        body: JSON.stringify({ tags: [...adds.map((name) => ({ name, status: 'active' })), ...[...removes, ...oldGone].map((name) => ({ name, status: 'inactive' }))] }) })
     } catch { w = { status: 0 } }
     if (!(w.status >= 200 && w.status < 300)) {
       report.failed++; report.changed--
       for (const t of adds) perTag[t].add--
       for (const t of removes) perTag[t].remove--
+      for (const t of oldGone) oldCleared[t].remove--
       console.error('[mailchimp-tag-refresh] tag write failed', { status: w.status })
     }
   }
