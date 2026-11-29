@@ -13,7 +13,8 @@
     { "path": "/api/cron/gmail-sync", "schedule": "*/5 * * * *" },
     { "path": "/api/cron/auto-close", "schedule": "0 7 * * *" },
     { "path": "/api/cron/job-channels", "schedule": "*/15 * * * *" },
-    { "path": "/api/cron/mailchimp-sweep", "schedule": "15 * * * *" }
+    { "path": "/api/cron/mailchimp-sweep", "schedule": "15 * * * *" },
+    { "path": "/api/cron/mailchimp-adds", "schedule": "45 * * * *" }
   ],
   "functions": {
     "app/api/import/jobber-clients/route.ts": {

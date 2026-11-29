@@ -53,10 +53,18 @@ import { WizardShell, wizPrimaryBtn, wizQuietBtn, wizSeg, wizInput, wizLabel } f
 import { T } from './tokens'
 import { ReminderFields, createReminder } from './Reminders'
 import { fixedDateLabel } from '@/lib/reminders'
+import { MailchimpIconToggle } from './MailchimpIcon'
+import { DUPLICATE_REASONS } from '@/lib/network/nurturing'
 
 const STEPS = [{ key: 'reason', label: 'Reason' }, { key: 'followup', label: 'Follow-up' }]
 
-export default function CloseLostWizard({ engagementId, leadId, reasons = [], isMobile = false, onCancel = () => {}, onClosed = () => {}, setToast = () => {}, readOnly = false, stopLeadDrips = false }) {
+// mailchimpFor (Kevin, 2026-11-28): { locationId, email } of the person, passed
+// by the Inbox's close. The Mailchimp icon is right there, lit, so an owner
+// who knows the details are bad can grey it in the moment. Mailchimp only:
+// they still reach Nurturing. Never shown for Junk Lead or a duplicate (they
+// reach neither list), nor where Mailchimp is not open.
+export default function CloseLostWizard({ engagementId, leadId, reasons = [], isMobile = false, onCancel = () => {}, onClosed = () => {}, setToast = () => {}, readOnly = false, stopLeadDrips = false, mailchimpFor = null }) {
+  const [mailchimpOut, setMailchimpOut] = useState(false)
   // Admin-configured labels (lookups → HiveShell lookupOptions), with the
   // canonical set as the code-level fallback when the picklist is empty.
   const reasonList = Array.isArray(reasons) && reasons.length > 0 ? reasons : DEFAULT_CLOSE_LOST_REASONS
@@ -95,6 +103,17 @@ export default function CloseLostWizard({ engagementId, leadId, reasons = [], is
         if (!engId) throw new Error('could not open an engagement to close')
       }
       const j = await commitEngagementClose(engId, { closeAs: CLOSED_LOST, closedReason: reason, closedNote: note })
+      // The grey icon, saved once the close has: non-fatal, and said plainly if it fails.
+      if (mailchimpFor && mailchimpOut && leadId && !DUPLICATE_REASONS.includes(reason)) {
+        try {
+          const r = await fetch(`/api/leads/${leadId}/mailchimp-icon`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ out: true, how: 'closed_lost' }) })
+          if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        } catch {
+          setToast({ kind: 'error', msg: 'Closed lost, but keeping them out of Mailchimp didn’t save. Grey their Mailchimp icon on their record.' })
+          onClosed(CLOSED_LOST, j)
+          return
+        }
+      }
       // issue 204 — the engagement close never touches leads.stage, so a
       // no-engagement lead's live drips/stage-emails keep running. Fire the
       // lead-side stop the close omits (mirrors markJunk, reason closed_lost).
@@ -157,6 +176,10 @@ export default function CloseLostWizard({ engagementId, leadId, reasons = [], is
           <p style={{ fontSize: '11px', color: T.state.danger.fg }}>A note is required when the reason is “Other”.</p>
         )}
       </div>
+      {mailchimpFor && !DUPLICATE_REASONS.includes(reason) && (
+        <MailchimpIconToggle locationId={mailchimpFor.locationId} hasEmail={!!String(mailchimpFor.email || '').trim()}
+          out={mailchimpOut} onChange={setMailchimpOut} disabled={busy} />
+      )}
     </>
   )
 

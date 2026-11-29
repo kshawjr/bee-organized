@@ -263,9 +263,20 @@ describe('one person', () => {
 
 describe('nothing Mailchimp, anywhere', () => {
   it('not in any Nurturing file, and not on screen', async () => {
-    for (const f of ['components/network/NurturingScreen.jsx', 'components/network/NurtureSheet.jsx', 'components/network/NurtureBulkConfirm.jsx', 'lib/network/nurturing-actions.ts', 'lib/network/nurturing-read.ts', 'app/api/network/nurturing/bulk/route.ts', 'app/api/network/nurturing/route.ts', 'app/api/network/nurturing/[id]/route.ts']) {
-      const code = readFileSync(join(process.cwd(), f), 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).join('\n')
-      expect(code, f).not.toMatch(/mailchimp|crm drip|in a drip/i)
+    const code = (f: string) => readFileSync(join(process.cwd(), f), 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\*|\{\/\*)/.test(l)).join('\n')
+    // The bulk actions never touch Mailchimp at all.
+    for (const f of ['components/network/NurtureBulkConfirm.jsx', 'lib/network/nurturing-actions.ts', 'app/api/network/nurturing/bulk/route.ts', 'app/api/network/nurturing/route.ts', 'app/api/network/nurturing/[id]/route.ts']) {
+      expect(code(f), f).not.toMatch(/mailchimp|crm drip|in a drip/i)
+    }
+    // 2026-11-28 (Kevin): the ONE exception — the Mailchimp icon on a row and
+    // on the person sheet, and the two fields it reads. Nothing else Mailchimp.
+    const left = (f: string) => code(f)
+      .replace("import MailchimpIcon from '@/components/hive/shared/MailchimpIcon'", '')
+      .replace(/<MailchimpIcon [^>]*\/>/g, '').replace(/data-(row|sheet)-mailchimp(=\{r\.id\})?/g, '')
+      .replace(/mailchimpChoice: (p|lead)\.mailchimp_choice \?\? null, mailchimpStatus: (p|lead)\.mailchimp_status \?\? null,/g, '')
+      .split(', mailchimp_choice, mailchimp_status').join('')
+    for (const f of ['components/network/NurturingScreen.jsx', 'components/network/NurtureSheet.jsx', 'lib/network/nurturing-read.ts']) {
+      expect(left(f), f).not.toMatch(/mailchimp|crm drip|in a drip/i)
     }
     await mount()
     await click($('[data-row="p5"]'))

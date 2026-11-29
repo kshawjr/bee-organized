@@ -310,7 +310,7 @@ describe('the Client List on a cut-off load', () => {
 
   it('the Nurturing header counts everyone, and says where the rest are', async () => {
     await mount({ leadsTruncated: true, clientsCutoff: { loadedBackTo: CUT, notListed: 13924 } })
-    expect(header('Nurturing')).toContain('13,926')
+    expect(header('Not active')).toContain('13,926')
     // slice 3: the rest are now reached with Show more, and the line says so
     expect(host.querySelector('[data-testid="clients-nurturing-browse-hint"]')!.textContent)
       .toBe('Open this group to go through them A to Z, a page at a time — or type a name, email or phone in the search box.')
@@ -325,19 +325,19 @@ describe('the Client List on a cut-off load', () => {
       const props: any = { people: [PEOPLE()[2]], engagements: [], locFilter: LOC_A, locations: [], tags: [], leadsTruncated: true, clientsCutoff: { loadedBackTo: CUT, notListed: 50 } }
       root.render(<ClientGroupedList {...props} />)
     })
-    expect(header('Nurturing')).toContain('· 50')
+    expect(header('Not active')).toContain('· 50')
   })
 
   it('when the page could not establish the count, no band claims one — the list says it is partial', async () => {
     await mount({ leadsTruncated: true, clientsCutoff: { loadedBackTo: CUT, notListed: null } })
-    expect(header('Nurturing')).toContain('· 2')
+    expect(header('Not active')).toContain('· 2')
     expect(host.querySelector('[data-testid="clients-nurturing-unlisted"]')).toBeNull()
     expect(host.querySelector('[data-testid="clients-list-partial"]')!.textContent).toContain("older ones aren't listed here")
   })
 
   it('a complete load says none of this', async () => {
     await mount({ leadsTruncated: false, clientsCutoff: null })
-    expect(header('Nurturing')).toContain('· 2')
+    expect(header('Not active')).toContain('· 2')
     expect(host.querySelector('[data-testid="clients-nurturing-unlisted"]')).toBeNull()
     expect(host.querySelector('[data-testid="clients-list-partial"]')).toBeNull()
   })
@@ -345,7 +345,7 @@ describe('the Client List on a cut-off load', () => {
   it('a search shows its own matches — the unlisted count is not added to them', async () => {
     await mount({ leadsTruncated: true, clientsCutoff: { loadedBackTo: CUT, notListed: 13924 } })
     await type('nora')
-    expect(header('Nurturing')).toContain('· 1')
+    expect(header('Not active')).toContain('· 1')
     expect(host.querySelector('[data-testid="clients-nurturing-unlisted"]')).toBeNull()
   })
 

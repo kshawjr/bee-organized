@@ -18,6 +18,30 @@
     "def": "CHECK (((jobber_match_status IS NULL) OR (jobber_match_status = ANY (ARRAY['matched_existing'::text, 'new_client'::text]))))"
    },
    {
+    "name": "leads_mailchimp_choice_how_value",
+    "def": "CHECK (((mailchimp_choice_how IS NULL) OR (mailchimp_choice_how = ANY (ARRAY['send_to_jobber'::text, 'closed_lost'::text, 'auto_close'::text, 'nurturing_add'::text]))))"
+   },
+   {
+    "name": "leads_mailchimp_choice_value",
+    "def": "CHECK (((mailchimp_choice IS NULL) OR (mailchimp_choice = ANY (ARRAY['in'::text, 'out'::text]))))"
+   },
+   {
+    "name": "leads_mailchimp_choice_whole",
+    "def": "CHECK ((((mailchimp_choice IS NULL) AND (mailchimp_choice_at IS NULL) AND (mailchimp_choice_how IS NULL) AND (mailchimp_choice_by IS NULL)) OR ((mailchimp_choice IS NOT NULL) AND (mailchimp_choice_at IS NOT NULL) AND (mailchimp_choice_how IS NOT NULL))))"
+   },
+   {
+    "name": "leads_nurture_choice_how_value",
+    "def": "CHECK (((nurture_choice_how IS NULL) OR (nurture_choice_how = ANY (ARRAY['closed_lost'::text, 'auto_close'::text, 'nurturing_add'::text]))))"
+   },
+   {
+    "name": "leads_nurture_choice_value",
+    "def": "CHECK (((nurture_choice IS NULL) OR (nurture_choice = ANY (ARRAY['in'::text, 'out'::text]))))"
+   },
+   {
+    "name": "leads_nurture_choice_whole",
+    "def": "CHECK ((((nurture_choice IS NULL) AND (nurture_choice_at IS NULL) AND (nurture_choice_how IS NULL) AND (nurture_choice_by IS NULL)) OR ((nurture_choice IS NOT NULL) AND (nurture_choice_at IS NOT NULL) AND (nurture_choice_how IS NOT NULL))))"
+   },
+   {
     "name": "leads_referred_by_kind_check",
     "def": "CHECK (((referred_by_kind IS NULL) OR (referred_by_kind = ANY (ARRAY['partner'::text, 'lead'::text, 'company'::text]))))"
    },

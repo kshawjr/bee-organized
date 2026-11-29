@@ -210,8 +210,8 @@ describe('opening a person', () => {
     expect(sheet).toBeTruthy()
     expect($('[data-contact-sheet]')).toBeNull()
     const words = sheet.textContent!
-    for (const s of ['Why they’re here', 'What they asked for', 'Garage is chaos', 'History', 'Closed Lost · Stale on import', 'Hot Lead', 'Never had a job.']) expect(words).toContain(s)
-    expect(text('[data-why-last]')).toContain('Nurturing starts 90 days after the last assessment or quote.')
+    for (const s of ['Why they’re here', 'What they asked for', 'Garage is chaos', 'History', 'Closed Lost · Stale on import', 'Hot Lead', 'No job under way.', 'No quote waiting for an answer.', 'No assessment booked.']) expect(words).toContain(s)
+    expect(text('[data-why-last]')).toMatch(/^Last quote .*, [0-9,]+ days ago.$/) // 2026-11-28: the date only; no day count decides Nurturing
     expect(words).not.toContain('stale_on_import') // a code, never shown raw
     for (const partnerOnly of ['Partner level', 'Referral partner', 'Power Partner', 'Not sure yet', 'Vendor', 'New Contact', 'Reaching Out']) expect(words).not.toContain(partnerOnly)
     // slice 8: the only things to fill in are a lead's: a tag and a follow-up. No partner field.
@@ -229,12 +229,14 @@ describe('opening a person', () => {
     await key('Escape')
     expect($('[data-nurture-person]')).toBeNull()
   })
-  it('the "why" line follows the server\'s number: lower it and the words change', async () => {
+  // 2026-11-28 (Kevin): no day count decides Nurturing any more.
+  it('the lede and the "why" lines say "nothing in play", never a number of days', async () => {
     quietDays = 60
     await screen()
-    expect(text('[data-lede]')).toContain('in 60 days')
+    expect(text('[data-lede]')).toContain('nothing in play')
+    expect(text('[data-lede]')).not.toMatch(/\bdays?\b/)
     await press($('[data-row="p0"]')!)
-    expect(text('[data-why-last]')).toContain('Nurturing starts 60 days after')
+    expect(text('[data-why-last]')).not.toMatch(/Nurturing starts/)
   })
 })
 

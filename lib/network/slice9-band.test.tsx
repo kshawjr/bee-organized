@@ -64,13 +64,14 @@ describe('a super admin (Nurturing has moved): everyone else is still there', ()
     await act(async () => root.unmount()); root = createRoot(host)
     await mount({ ...completeLoadProps(), nurturingMoved: true }); await openAll()
     const now = bands()
-    expect(was.Nurturing.count).toBe(3)
-    expect(now.Nurturing).toBeUndefined()
-    const { Nurturing, ...wasOthers } = was
+    // 2026-11-28: the band is labelled "Not active" (its key is still Nurturing).
+    expect(was['Not active'].count).toBe(3)
+    expect(now['Not active']).toBeUndefined()
+    const { ['Not active']: gone, ...wasOthers } = was
     expect(now).toEqual(wasOthers)
     const total = (b: any) => Object.values(b).reduce((s: number, x: any) => s + x.count, 0)
-    expect(total(now)).toBe(total(was) - was.Nurturing.count)
-    expect(host.querySelector('[data-testid="clients-nurturing-moved"]')!.textContent).toContain('Nurturing has moved.')
+    expect(total(now)).toBe(total(was) - gone.count)
+    expect(host.querySelector('[data-testid="clients-nurturing-moved"]')!.textContent).toContain('Not active clients are in Network & Nurture.')
   })
   it('a search says how many matches are Nurturing, and where they are', async () => {
     await mount({ ...completeLoadProps(), nurturingMoved: true })
@@ -130,6 +131,12 @@ describe('by construction, not by remembering', () => {
 describe('the list file is the slice 7 file plus exactly these lines', () => {
   it('undoing slice 9 gives back ClientGroupedList.jsx byte for byte as it was at 8fd6ba7', () => {
     const steps: [string, string][] = [
+      // 2026-11-28 (Kevin: only the Network tab says "Nurturing"): the band's
+      // line and the moved note's words, put back first.
+      ["  Nurturing:  'Nothing on the go with you right now, and never paid for work.',", "  Nurturing:  'No job on the go right now — worth staying in touch with.',"],
+      [`                <b style={{ color: T.ink.primary }}>Not active clients are in Network &amp; Nurture.</b>{' '}
+                Everyone with nothing in play right now is listed there, under Nurturing.`, `                <b style={{ color: T.ink.primary }}>Nurturing has moved.</b>{' '}
+                People who showed interest but never started a job are now in Network &amp; Nurture, under Nurturing clients.`],
       [`// NURTURING HAS MOVED (Network & Nurture slice 9, Kevin 2026-11-20): when
 // \`nurturingMoved\` is true the Nurturing band is not drawn and Show more never
 // runs; a short note points to Network & Nurture › Nurturing clients instead.

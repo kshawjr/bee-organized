@@ -325,7 +325,14 @@ describe('no code path in this slice can send an email', () => {
       'components/network/NurturingScreen.jsx', 'components/network/NurtureSheet.jsx', 'components/network/NurtureBulkConfirm.jsx',
     ])
     expect(files.length).toBeGreaterThan(8)
-    expect(files.filter((f) => SENDERS.test(f))).toEqual([])
+    // 2026-11-28 (Kevin: the Mailchimp icon on Nurturing rows and the person
+    // sheet): the screens now reach exactly two lib/mailchimp* files, both
+    // pure lists that import nothing — which locations Mailchimp is open at,
+    // and which refusals are retried. The icon itself talks to Mailchimp only
+    // through POST /api/leads/:id/mailchimp-icon, never by import.
+    const mc = files.filter((f) => SENDERS.test(f))
+    expect(mc).toEqual(['lib/mailchimp-rollout.ts', 'lib/mailchimp-wait-rules.ts'])
+    for (const f of mc) expect(readFileSync(join(process.cwd(), f), 'utf8'), f).not.toMatch(/^\s*import\s/m)
   })
   it('the only tables the slice 8 writes touch are lead_tags and reminders', async () => {
     await post({ ...ALL, confirmed: true, expected: 18815 })

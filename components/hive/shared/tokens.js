@@ -231,6 +231,17 @@ export const T = {
     goldSoft: '#F7EEDD',  // light gold band tint
   },
 
+  // ── the Mailchimp icon on a person (2026-11-28) ───────────────
+  // Lit = Mailchimp's own yellow, so an owner knows it at a glance; the ink
+  // on it is 15:1. Grey = out of Mailchimp (or cannot be pressed): its ink
+  // is 3.1:1 on its fill — a graphic, never the only signal (the label and
+  // the aria name carry the words).
+  mailchimp: {
+    litBg: '#FFE01B', litInk: '#241C15', litBorder: '#E8C900', litLabel: '#3D3A2E',
+    greyBg: '#EEF0EF', greyInk: '#8A938F', greyBorder: '#D5DAD8', greyLabel: '#5F6863',
+    problem: '#B42318', rule: '#E3E7E5',
+  },
+
   // ── semantic states (non-chip surfaces) ───────────────────────
   // The three BRIGHT fg stops all carried real copy while failing AA —
   // success ran "Existing client · …" and the inline-edit ✓ at 3.39:1,

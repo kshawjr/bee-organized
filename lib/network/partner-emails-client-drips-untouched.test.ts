@@ -31,7 +31,7 @@ const sha = (f: string) => createHash('sha256').update(
 // Every file under app/ lib/ components/ scripts/ migrations/ naming the
 // table on origin/main f115e0ee, and its fingerprint there.
 const READERS_ON_MAIN: [string, string][] = [
-  ['app/api/clients/[id]/profile/route.ts', '4a47ac4eb2f683fc'],
+  ['app/api/clients/[id]/profile/route.ts', '23c0478a8bd57040'], // 2026-11-28: was 4a47ac4eb2f683fc; three more columns read for the Mailchimp icon (marketing_unsubscribed_at, mailchimp_choice, mailchimp_status); nothing about drips
   ['app/api/cron/send-drips/route.ts', '1aeb906c3c422f64'], // was 578c105a680e7a82 until FL-75 slice 2 (2026-11-23): 'unsubscribed_elsewhere' counted as an expected skip in the drip, welcome and stage loops (3 lines added; one line gained a trailing ||).
   ['app/api/drip-paths/[id]/active-lead-count/route.ts', '056cb018b12b8cb3'], // was da565643377fe6d4 until partner emails slice 4 (2026-11-22): on a PARTNER sequence the count adds its active partners; a client sequence counts exactly as before with no second read (lib/network/partner-drip-send.test.ts)
   ['app/api/drip-paths/[id]/steps/route.ts', 'c533d59d49988555'],
@@ -69,7 +69,7 @@ const READERS_ON_MAIN: [string, string][] = [
   // locations' two new date columns (mailchimp_progress_dates.sql, run that day); the
   // client drip table's own line is unchanged (pinned by the test further down).
   // …and mailchimp_refusals (run 2026-11-26 12:33).
-  ['lib/db-columns.snapshot.txt', '96f43ddee9c1be49'],
+  ['lib/db-columns.snapshot.txt', '9980c0bd4fe39d1c'], // 2026-11-28: was 96f43ddee9c1be49; the leads line gains the 8 choice columns Kevin's migration added that morning; the drip line is unchanged (next test)
   ['lib/drip-enrol-outcome.test.ts', '4a3454b8fc9e9c81'],
   ['lib/drip-followups.test.ts', '437d84a4ee31572c'], // was f3e4c818a89d1238 until FL-75 slice 2 (2026-11-23): one line — the fake database answers the shared no-marketing list question "clear" (rpc returns false), so these sends run exactly as before; nothing else in the file changed.
   ['lib/drip-followups.ts', '09b0d1b509bc7dcf'],

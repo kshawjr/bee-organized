@@ -144,7 +144,7 @@ describe('issue 187 — board + Inbox agree with the derivation', () => {
     const html = renderToString(
       <ClientGroupedList people={[closedLost() as any]} engagements={[]} locFilter="all" />
     )
-    expect(html).toContain('aria-label="Nurturing group"')
+    expect(html).toContain('aria-label="Not active group"')
     expect(html).not.toContain('aria-label="New group"')
   })
 

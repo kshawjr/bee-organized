@@ -42,6 +42,7 @@ import { T, NET, FONT, FONT_STYLESHEET_HREF } from '@/components/design/tokens'
 import { PAGE_SIZES, defaultPageSize, pageCount } from '@/lib/network/paging'
 import NurtureSheet, { dayLabel, initials } from './NurtureSheet'
 import NurtureBulkConfirm from './NurtureBulkConfirm'
+import MailchimpIcon from '@/components/hive/shared/MailchimpIcon'
 
 // The same four sorts the server knows (lib/network/nurturing.ts NURTURE_SORTS).
 const SORTS = [
@@ -116,6 +117,7 @@ const CSS = `
 [data-nurture-ui] .nn-rowwrap[data-even]{background:color-mix(in oklab,${NET.nurtureSoft} 30%,${T.card})}
 [data-nurture-ui] .nn-rowwrap[data-picked]{background:color-mix(in oklab,${T.primary} 9%,${T.card})}
 [data-nurture-ui] .nn-rowwrap > .nn-row{flex:1;border-bottom:0;background:transparent}
+[data-nurture-ui] .nn-mc{display:flex;align-items:center;padding:0 12px 0 4px;flex-shrink:0}
 [data-nurture-ui] .nn-check{display:flex;align-items:center;justify-content:center;flex:0 0 44px;cursor:pointer}
 [data-nurture-ui] .nn-check input,[data-nurture-ui] .nn-selectpage input{width:18px;height:18px;accent-color:${T.primary};cursor:pointer}
 [data-nurture-ui] .nn-selectbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 13px;border-bottom:1px solid ${T.border};font-size:12.5px;color:${T.mutedFg}}
@@ -186,7 +188,11 @@ function rowSide(r) {
  *   fetchImpl     tests hand in a fake fetch
  *   isMobile      picks the starting page size (10 on a phone, 25 otherwise)
  */
-export default function NurturingScreen({ locationId, locationName = null, fetchImpl = null, isMobile = false, nowMs = undefined, onOpenClient = null }) {
+// freshFirst (2026-11-28): the first read asks the server to read afresh
+// (fresh=1), not its copy from the last minute — set by NetworkTabs right after
+// an Add, so the person just added is on the list without a page refresh.
+export default function NurturingScreen({ locationId, locationName = null, fetchImpl = null, isMobile = false, nowMs = undefined, onOpenClient = null, freshFirst = false }) {
+  const freshNext = useRef(freshFirst)
   const [q, setQ] = useState('')
   const [askedQ, setAskedQ] = useState('')
   const [needsOnly, setNeedsOnly] = useState(false)
@@ -221,6 +227,7 @@ export default function NurturingScreen({ locationId, locationName = null, fetch
     const params = new URLSearchParams({ location_id: locationId, page: String(page), size: String(size), sort })
     if (askedQ) params.set('q', askedQ)
     if (needsOnly) params.set('needs_contact', '1')
+    if (freshNext.current) { params.set('fresh', '1'); freshNext.current = false }
     ;(async () => {
       try {
         const res = await (fetchImpl || fetch)(`/api/network/nurturing?${params}`)
@@ -269,8 +276,8 @@ export default function NurturingScreen({ locationId, locationName = null, fetch
       <div className="nn-wrap" data-bulk-open={pickedCount > 0 || undefined}>
         <p className="nn-eyebrow">Network &amp; Nurture</p>
         <h1 className="nn-title">Nurturing{locationId && locationName ? ` · ${locationName}` : ''}</h1>
-        {/* The days come from the server, which reads the rule's one setting (lib/network/nurturing.ts). Never a number typed here. */}
-        <p className="nn-lede" data-lede>Clients who showed interest but never started a job{data ? <>, and haven&rsquo;t had an assessment or quote in {data.quietDays} days</> : null}.</p>
+        {/* The rule lives in lib/network/nurturing.ts: nothing in play. */}
+        <p className="nn-lede" data-lede>Everyone with nothing in play right now: no open card, no job under way, no quote waiting for an answer and no assessment booked. They come and go on their own.</p>
         <span className="nn-preview" data-preview-note>Preview. Only super admins can see this; owners still see Network closed.</span>
 
         {!locationId && <p className="nn-empty" data-pick-location style={{ marginTop: 20, border: `1px dashed ${T.border}`, borderRadius: 14 }}>Pick one location to see its Nurturing clients. A client belongs to one location, so this list is never built across all of them at once.</p>}
@@ -351,6 +358,8 @@ export default function NurturingScreen({ locationId, locationName = null, fetch
                   <span className="nn-side">{rowSide(r)}</span>
                   <span className="nn-chev"><IconChevron /></span>
                 </button>
+                  {/* The Mailchimp icon (Mailchimp only: greying never takes anyone out of Nurturing). */}
+                  <span className="nn-mc" data-row-mailchimp={r.id}><MailchimpIcon person={r} locationId={locationId} fetchImpl={fetchImpl} size={36} /></span>
                 </div>
                 )
               })}

@@ -1,60 +1,57 @@
 // lib/network/nurturing.ts
 // ─────────────────────────────────────────────────────────────
-// Network & Nurture redesign, slice 7 — WHO IS NURTURING. Kevin's rule,
-// settled 2026-11-19. This file is the rule, in one place. Every screen,
-// route and proof reads it from here; nothing else decides.
+// WHO IS NURTURING. This file is the rule, in one place. Every screen, route
+// and proof reads it from here; nothing else decides.
+//
+// THE RULE (Kevin, 2026-11-28 night — replaces slice 7's rule of 2026-11-19
+// and the FL-137/135 tick boxes): Nurturing is anyone with NOTHING IN PLAY.
+// It is a live answer, worked out fresh every time; nobody is ever filed into
+// it, and people come and go on their own as deals open and close.
 //
 // A person (a `leads` row) is Nurturing when ALL of these are true:
+//   · not in the Recycle Bin (archived) and not junk;
+//   · not a duplicate: their latest closed card was not closed as Junk Lead
+//     or as a duplicate (DUPLICATE_REASONS);
+//   · not still in the Inbox: an enquiry with none of the Inbox exits
+//     (lib/enquiry-exit.ts — the SAME rule the Inbox and the auto-close read);
+//   · no open card, at any stage (an engagement with closed_at empty);
+//   · no active job: any job not completed, archived or deleted. "Needs
+//     invoicing" (action_required) is active (Kevin, 2026-11-28);
+//   · no quote out waiting for an answer (sent, awaiting response, changes
+//     requested);
+//   · no assessment booked (scheduled and not completed);
+//   · not in the transfer queue (loc_other: unrouted people belong to no
+//     owner yet). Test Location is IN (Kevin, 2026-11-28, so it can be tried).
 //
-//   1. They never had a job. A job whose status is `deleted` does not count.
-//   2. Any assessment or quote they had is more than NURTURING_QUIET_DAYS
-//      old. A quote whose status is `draft` does not count at all. A bare
-//      request with no assessment does not count (owners used requests as a
-//      list before Bee Hub). Because rule 1 says "never a job", "with no job
-//      after it" is already true.
-//   3. They were created more than NURTURING_MIN_AGE_DAYS ago.
-//   4. They are not archived and not junk.
-//   5. They have no OPEN card: no engagement with closed_at empty (Kevin,
-//      2026-11-20). A live card means an owner is working them, not keeping
-//      them warm; they come back when the card closes. A card closed as LOST
-//      does not take them out: Lost usually means "stopped replying" (the
-//      auto-close cron's "No response"), which is who a nurture list is for.
-//   7. They have NEVER PAID and have NO WON CARD (Kevin, 2026-11-20: six
-//      people who paid $17,641 between them had no job row, so rule 1 let
-//      them through). Three checks, any one is enough to rule them out:
-//        · leads.paid_amount greater than 0
-//        · leads.invoice_paid_at set
-//        · an engagement with stage 'Closed Won'
-//   6. They are not at Test Location (Kevin's sandbox) or in the transfer
-//      queue (loc_other: unrouted people belong to no owner yet). The same
-//      two slugs the auto-close cron never touches.
+// GONE (Kevin, 2026-11-28): the 30-day rule, the 90-day quiet rule, the
+// never-had-a-job rule, and "Closed Won never goes to Nurturing". A past
+// client whose job is finished IS Nurturing. A past client who asks for a new
+// estimate drops off while that deal is open, and comes back when it is won
+// or lost.
 //
-// Someone with no email and no phone STAYS IN. They are flagged "Needs
-// contact info" so an owner can find and fix them; they are never hidden.
+// Someone with no email and no phone STAYS IN, flagged "Needs contact info".
 //
-// THE DATES, for "how old is an assessment or quote" (the same dates the
-// brief's production count used; a different choice gives a different
-// number):
+// THE DATES, for the "last quote or assessment" line and sort only (they no
+// longer decide anything):
 //   · assessment: the latest of completed_at, scheduled_at, created_at
 //   · quote:      the latest of sent_at, created_at
 //
-// THE ONE SETTING: NURTURING_QUIET_DAYS. Kevin may lower it. Changing it
-// here changes the list, the counts, the person view's "why" line and the
-// SQL below together, because they all read it.
-//
-// This is a READ rule. Nothing here writes, and nothing here reads
-// leads.stage or leads.client_status (both are stale import snapshots, see
-// the nurturing-is-derived note): Nurturing is worked out fresh every time.
+// A READ rule. Nothing here writes. leads.stage, leads.client_status and
+// leads.nurture_choice are never read (stale snapshots, and a dead column).
 // ─────────────────────────────────────────────────────────────
 
-/** THE setting. Days since the last assessment or quote. */
-export const NURTURING_QUIET_DAYS = 90
-/** Days since the person was created. */
-export const NURTURING_MIN_AGE_DAYS = 30
-/** Locations nobody is Nurturing at, by slug (leads.location_id). */
-export const NURTURING_EXCLUDED_LOCATIONS: readonly string[] = ['loc_test', 'loc_other']
+import { enquiryState, WEBFORM_RESUBMISSION_LABEL } from '../enquiry-exit'
 
-const DAY_MS = 24 * 60 * 60 * 1000
+/** Locations nobody is Nurturing at, by slug (leads.location_id). */
+export const NURTURING_EXCLUDED_LOCATIONS: readonly string[] = ['loc_other']
+/** A job in any other status is active (in play). */
+export const FINISHED_JOB_STATUSES: readonly string[] = ['completed', 'archived', 'deleted']
+/** A quote in one of these is out, waiting for an answer. */
+export const QUOTE_OUT_STATUSES: readonly string[] = ['sent', 'awaiting_response', 'changes_requested']
+/** An assessment in this status, not completed, is booked. */
+export const ASSESSMENT_BOOKED_STATUS = 'scheduled'
+/** A latest closed card with one of these reasons marks a duplicate / junk person. */
+export const DUPLICATE_REASONS: readonly string[] = ['Junk Lead', 'duplicate', 'duplicate_card']
 
 export type NurtureLead = {
   id: string
@@ -65,18 +62,23 @@ export type NurtureLead = {
   phone?: string | null
   /** the slug; when given, an excluded location rules them out */
   location_id?: string | null
-  paid_amount?: number | string | null
-  invoice_paid_at?: string | null
+  /** for the Inbox test (lib/enquiry-exit.ts) */
+  import_source?: string | null
+  jobber_request_id?: string | null
+  jobber_job_id?: string | null
 }
-export type NurtureAssessment = { lead_id: string | null; completed_at?: string | null; scheduled_at?: string | null; created_at?: string | null }
+export type NurtureAssessment = { lead_id: string | null; status?: string | null; completed_at?: string | null; scheduled_at?: string | null; created_at?: string | null }
 export type NurtureQuote = { lead_id: string | null; status?: string | null; sent_at?: string | null; created_at?: string | null }
-export type NurtureJob = { lead_id: string | null; status?: string | null }
-/** An engagement (a card). Open = closed_at is empty. Won = stage 'Closed Won'. */
-export type NurtureCard = { client_id: string | null; closed_at?: string | null; stage?: string | null }
-
-/** Rule 7: has this person ever paid? (the card check is separate: a won card) */
-export function hasPaid(lead: Pick<NurtureLead, 'paid_amount' | 'invoice_paid_at'>): boolean {
-  return (Number(lead.paid_amount) || 0) > 0 || !!lead.invoice_paid_at
+export type NurtureJob = { lead_id: string | null; status?: string | null; created_at?: string | null }
+/** An engagement (a card). Open = closed_at is empty. */
+export type NurtureCard = { client_id: string | null; closed_at?: string | null; stage?: string | null; closed_reason?: string | null }
+/** The rest of what the Inbox test reads. */
+export type NurtureInboxRows = {
+  /** touchpoints labelled 'Webform resubmission' */
+  resubmissions?: { lead_id: string | null; label?: string | null; occurred_at?: string | null }[]
+  service_requests?: { lead_id: string | null; requested_at?: string | null; created_at?: string | null }[]
+  /** lead ids with a Network MOVE (a partners row, is_customer not true) */
+  networkMoved?: Iterable<string>
 }
 
 export type LastActivity = { at: string; kind: 'assessment' | 'quote' } | null
@@ -105,38 +107,47 @@ export function quoteAt(q: NurtureQuote): string | null {
   if (q.status === 'draft') return null
   return latest(q.sent_at, q.created_at)
 }
-/** A job counts unless it was deleted. */
-export function jobCounts(j: NurtureJob): boolean {
-  return j.status !== 'deleted'
+/** In play: a job not completed, archived or deleted (needs invoicing is in play). */
+export function jobIsActive(j: NurtureJob): boolean {
+  return !FINISHED_JOB_STATUSES.includes(String(j.status ?? ''))
+}
+export function quoteIsOut(q: NurtureQuote): boolean {
+  return QUOTE_OUT_STATUSES.includes(String(q.status ?? ''))
+}
+export function assessmentIsBooked(a: NurtureAssessment): boolean {
+  return a.status === ASSESSMENT_BOOKED_STATUS && !a.completed_at
+}
+/** A card is open until it has a closed_at. */
+export function cardIsOpen(c: NurtureCard): boolean {
+  return !c.closed_at
 }
 
 export function needsContactInfo(lead: Pick<NurtureLead, 'email' | 'phone'>): boolean {
   return !String(lead.email ?? '').trim() && !String(lead.phone ?? '').trim()
 }
 
-/** The cut-offs for one moment. Every caller uses this, so they agree. */
-export function nurturingCutoffs(now: Date | number, quietDays = NURTURING_QUIET_DAYS) {
-  const ms = typeof now === 'number' ? now : now.getTime()
-  return {
-    createdBefore: new Date(ms - NURTURING_MIN_AGE_DAYS * DAY_MS).toISOString(),
-    quietBefore: new Date(ms - quietDays * DAY_MS).toISOString(),
-  }
-}
-
-/** A card is open until it has a closed_at. Closed Won and Closed Lost both set it. */
-export function cardIsOpen(c: NurtureCard): boolean {
-  return !c.closed_at
-}
-
-/** Everyone's activity, folded once: id → had a job, has an open card, and their last assessment/quote. */
-export function foldActivity(assessments: NurtureAssessment[], quotes: NurtureQuote[], jobs: NurtureJob[], cards: NurtureCard[] = []) {
-  const hadJob = new Set<string>()
+/** Everyone's activity, folded once. */
+export function foldActivity(assessments: NurtureAssessment[], quotes: NurtureQuote[], jobs: NurtureJob[], cards: NurtureCard[] = [], inbox: NurtureInboxRows = {}) {
   const openCard = new Set<string>()
-  const wonCard = new Set<string>()
+  const activeJob = new Set<string>()
+  const quoteOut = new Set<string>()
+  const booked = new Set<string>()
+  const lastClose = new Map<string, { ms: number; reason: string | null }>()
+  const closedAts = new Map<string, string[]>()
+  const workAts = new Map<string, string[]>()
+  const resubAts = new Map<string, string[]>()
+  const push = (m: Map<string, string[]>, id: string | null, at: string | null | undefined) => {
+    if (!id || !at) return
+    const xs = m.get(id)
+    if (xs) xs.push(at); else m.set(id, [at])
+  }
   for (const c of cards) {
     if (!c.client_id) continue
-    if (cardIsOpen(c)) openCard.add(c.client_id)
-    if (c.stage === 'Closed Won') wonCard.add(c.client_id)
+    if (cardIsOpen(c)) { openCard.add(c.client_id); continue }
+    if (c.stage === 'Closed Won' || c.stage === 'Closed Lost') push(closedAts, c.client_id, c.closed_at)
+    const ms = t(c.closed_at)
+    const was = lastClose.get(c.client_id)
+    if (ms !== null && (!was || ms > was.ms)) lastClose.set(c.client_id, { ms, reason: c.closed_reason ?? null })
   }
   const last = new Map<string, { at: string; ms: number; kind: 'assessment' | 'quote' }>()
   const put = (id: string | null, at: string | null, kind: 'assessment' | 'quote') => {
@@ -145,64 +156,104 @@ export function foldActivity(assessments: NurtureAssessment[], quotes: NurtureQu
     const now = last.get(id)
     if (!now || ms > now.ms) last.set(id, { at, ms, kind })
   }
-  for (const j of jobs) if (j.lead_id && jobCounts(j)) hadJob.add(j.lead_id)
-  for (const a of assessments) put(a.lead_id, assessmentAt(a), 'assessment')
-  for (const q of quotes) put(q.lead_id, quoteAt(q), 'quote')
-  return { hadJob, openCard, wonCard, last }
+  for (const j of jobs) {
+    if (!j.lead_id) continue
+    if (jobIsActive(j)) activeJob.add(j.lead_id)
+    push(workAts, j.lead_id, j.created_at)
+  }
+  for (const a of assessments) {
+    put(a.lead_id, assessmentAt(a), 'assessment')
+    if (a.lead_id && assessmentIsBooked(a)) booked.add(a.lead_id)
+  }
+  for (const q of quotes) {
+    put(q.lead_id, quoteAt(q), 'quote')
+    if (q.lead_id && quoteIsOut(q)) quoteOut.add(q.lead_id)
+    push(workAts, q.lead_id, q.created_at)
+  }
+  for (const s of inbox.service_requests || []) push(workAts, s.lead_id, s.requested_at || s.created_at)
+  for (const r of inbox.resubmissions || []) if (!r.label || r.label === WEBFORM_RESUBMISSION_LABEL) push(resubAts, r.lead_id, r.occurred_at)
+  const networkMoved = new Set<string>(Array.from(inbox.networkMoved || []).map(String))
+  return { openCard, activeJob, quoteOut, booked, lastClose, closedAts, workAts, resubAts, networkMoved, last }
 }
 export type FoldedActivity = ReturnType<typeof foldActivity>
 
+/** Still in the Inbox: an open enquiry, by the Inbox's own rule (lib/enquiry-exit.ts). */
+export function stillInInbox(lead: NurtureLead, a: FoldedActivity): boolean {
+  return enquiryState({
+    createdAt: lead.created_at,
+    importSource: lead.import_source ?? null,
+    jobberRequestId: lead.jobber_request_id ?? null,
+    jobberJobId: lead.jobber_job_id ?? null,
+    resubmissionAts: a.resubAts.get(lead.id) || [],
+    reachOutAts: [],
+    jobberWorkAts: a.workAts.get(lead.id) || [],
+    networkMoved: a.networkMoved.has(lead.id),
+    closedAts: a.closedAts.get(lead.id) || [],
+    isJunk: lead.is_junk ?? false,
+    email: lead.email ?? null,
+    phone: lead.phone ?? null,
+  }).open
+}
+
+export type NurtureWhyNot = 'excluded_location' | 'archived' | 'junk' | 'duplicate' | 'in_inbox' | 'open_card' | 'active_job' | 'quote_out' | 'assessment_booked'
+
 export type NurtureVerdict = {
   nurturing: boolean
-  /** Why not, in plain words, when nurturing is false. */
-  why: 'excluded_location' | 'archived' | 'junk' | 'too_new' | 'had_job' | 'paid_or_won' | 'open_card' | 'recent_activity' | null
+  /** Why not, when nurturing is false. */
+  why: NurtureWhyNot | null
   needsContactInfo: boolean
   lastActivity: LastActivity
 }
 
 /** THE RULE, for one person. */
-export function nurturingVerdict(lead: NurtureLead, activity: FoldedActivity, now: Date | number, quietDays = NURTURING_QUIET_DAYS): NurtureVerdict {
-  const { createdBefore, quietBefore } = nurturingCutoffs(now, quietDays)
+export function nurturingVerdict(lead: NurtureLead, activity: FoldedActivity): NurtureVerdict {
   const l = activity.last.get(lead.id)
   const lastActivity: LastActivity = l ? { at: l.at, kind: l.kind } : null
   const base = { needsContactInfo: needsContactInfo(lead), lastActivity }
-  if (lead.location_id && NURTURING_EXCLUDED_LOCATIONS.includes(lead.location_id)) return { nurturing: false, why: 'excluded_location', ...base }
-  if (lead.archived_at) return { nurturing: false, why: 'archived', ...base }
-  if (lead.is_junk === true) return { nurturing: false, why: 'junk', ...base }
-  const created = t(lead.created_at)
-  if (created === null || created >= t(createdBefore)!) return { nurturing: false, why: 'too_new', ...base }
-  if (activity.hadJob.has(lead.id)) return { nurturing: false, why: 'had_job', ...base }
-  if (hasPaid(lead) || activity.wonCard.has(lead.id)) return { nurturing: false, why: 'paid_or_won', ...base }
-  if (activity.openCard.has(lead.id)) return { nurturing: false, why: 'open_card', ...base }
-  if (l && l.ms >= t(quietBefore)!) return { nurturing: false, why: 'recent_activity', ...base }
+  const no = (why: NurtureWhyNot): NurtureVerdict => ({ nurturing: false, why, ...base })
+  if (lead.location_id && NURTURING_EXCLUDED_LOCATIONS.includes(lead.location_id)) return no('excluded_location')
+  if (lead.archived_at) return no('archived')
+  if (lead.is_junk === true) return no('junk')
+  const lc = activity.lastClose.get(lead.id)
+  if (lc && lc.reason && DUPLICATE_REASONS.includes(lc.reason)) return no('duplicate')
+  if (stillInInbox(lead, activity)) return no('in_inbox')
+  if (activity.openCard.has(lead.id)) return no('open_card')
+  if (activity.activeJob.has(lead.id)) return no('active_job')
+  if (activity.quoteOut.has(lead.id)) return no('quote_out')
+  if (activity.booked.has(lead.id)) return no('assessment_booked')
   return { nurturing: true, why: null, ...base }
 }
 
+const list = (xs: readonly string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).join(', ')
+
 /**
- * THE SAME RULE IN SQL, built from the same two numbers. Used by the proof
- * that code and SQL agree on every location, and as the record of what the
- * count means. `:now` is the moment; it returns one row per Nurturing person.
- * Read-only: a SELECT, nothing else.
+ * THE SAME RULE IN SQL. Used by the proof that code and SQL agree on every
+ * location, and as the record of what the count means. One row per
+ * Nurturing person. Read-only: a SELECT, nothing else.
  */
-export function nurturingSql(quietDays = NURTURING_QUIET_DAYS, nowSql = 'now()') {
-  return `with j as (select distinct lead_id from jobs where status is distinct from 'deleted'),
-a as (select lead_id, max(greatest(completed_at, scheduled_at, created_at)) t from assessments group by 1),
-q as (select lead_id, max(greatest(sent_at, created_at)) t from quotes where status is distinct from 'draft' group by 1)
-select l.id, l.location_id, l.location_uuid,
-  (coalesce(btrim(l.email),'') = '' and coalesce(btrim(l.phone),'') = '') as needs_contact_info
-from leads l
-left join a on a.lead_id = l.id
-left join q on q.lead_id = l.id
-where l.archived_at is null
-  and l.is_junk is not true
-  and l.location_id not in (${NURTURING_EXCLUDED_LOCATIONS.map((x) => `'${x}'`).join(', ')})
-  and not exists (select 1 from engagements e where e.client_id = l.id and e.closed_at is null)
-  and coalesce(l.paid_amount, 0) <= 0
-  and l.invoice_paid_at is null
-  and not exists (select 1 from engagements e where e.client_id = l.id and e.stage = 'Closed Won')
-  and l.created_at < ${nowSql} - interval '${NURTURING_MIN_AGE_DAYS} days'
-  and not exists (select 1 from j where j.lead_id = l.id)
-  and coalesce(greatest(a.t, q.t), '-infinity') < ${nowSql} - interval '${quietDays} days'`
+export function nurturingSql(nowSql = 'now()') {
+  void nowSql // the rule no longer has a clock; kept so callers need not change
+  return `with r as (select lead_id, max(occurred_at) t, count(*) n from touchpoints where label = '${WEBFORM_RESUBMISSION_LABEL}' group by 1),
+f as (select l.*, greatest(l.created_at, r.t) - interval '60 seconds' as since, (r.n is not null) as resub
+  from leads l left join r on r.lead_id = l.id)
+select f.id, f.location_id, f.location_uuid,
+  (coalesce(btrim(f.email),'') = '' and coalesce(btrim(f.phone),'') = '') as needs_contact_info
+from f
+where f.archived_at is null
+  and f.is_junk is not true
+  and f.location_id not in (${list(NURTURING_EXCLUDED_LOCATIONS)})
+  and coalesce((select e.closed_reason from engagements e where e.client_id = f.id and e.closed_at is not null order by e.closed_at desc limit 1) not in (${list(DUPLICATE_REASONS)}), true)
+  and not ((f.import_source = 'manual' or f.resub) and f.created_at is not null and not (
+    exists (select 1 from service_requests s where s.lead_id = f.id and coalesce(s.requested_at, s.created_at) >= f.since)
+    or exists (select 1 from quotes q where q.lead_id = f.id and q.created_at >= f.since)
+    or exists (select 1 from jobs j where j.lead_id = f.id and j.created_at >= f.since)
+    or (not f.resub and (f.jobber_request_id is not null or f.jobber_job_id is not null))
+    or exists (select 1 from partners p where p.customer_lead_id::text = f.id::text and p.is_customer is not true and p.deleted_at is null)
+    or exists (select 1 from engagements e where e.client_id = f.id and e.stage in ('Closed Won', 'Closed Lost') and e.closed_at >= f.since)))
+  and not exists (select 1 from engagements e where e.client_id = f.id and e.closed_at is null)
+  and not exists (select 1 from jobs j where j.lead_id = f.id and coalesce(j.status, '') not in (${list(FINISHED_JOB_STATUSES)}))
+  and not exists (select 1 from quotes q where q.lead_id = f.id and q.status in (${list(QUOTE_OUT_STATUSES)}))
+  and not exists (select 1 from assessments a where a.lead_id = f.id and a.status = '${ASSESSMENT_BOOKED_STATUS}' and a.completed_at is null)`
 }
 
 // ── The list: search, filter, sort, page. Pure. ──────────────
@@ -219,6 +270,9 @@ export type NurtureRow = {
   lastActivity: LastActivity
   /** said no to marketing (opted out or unsubscribed): left out of every action (slice 8) */
   noMarketing: boolean
+  /** the Mailchimp icon (lib/mailchimp-icon.ts); Mailchimp only, never decides Nurturing */
+  mailchimpChoice?: string | null
+  mailchimpStatus?: string | null
 }
 
 export const NURTURE_SORTS = [

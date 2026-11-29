@@ -129,7 +129,10 @@ export function deriveClientStatus(person, openClientIds, nowMs = Date.now(), wo
 export const CLIENT_STATUS_META = {
   New:        { label: 'New',             styleKey: 'New' },
   Attempting: { label: 'Attempting',      styleKey: 'Attempting' },
-  Nurturing:  { label: 'Nurturing',       styleKey: 'Nurturing' },
+  // Kevin, 2026-11-28: only the Network tab uses the word "Nurturing". The
+  // band keeps its key (the Mailchimp status tag and every caller read the
+  // key, not this label); owners see "Not active" here.
+  Nurturing:  { label: 'Not active',      styleKey: 'Nurturing' },
   Active:     { label: 'Active',          styleKey: 'Active' },
   Client:     { label: 'Client',          styleKey: 'Client' },
   Past:       { label: 'Past client',     styleKey: 'Past' },

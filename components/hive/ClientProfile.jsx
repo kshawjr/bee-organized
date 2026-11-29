@@ -70,6 +70,8 @@ import ContactsBlock from './shared/ContactsBlock'
 import TagsRow from './shared/TagsRow'
 import AssigneeCorner from './shared/AssigneeCorner'
 import PreferencesBlock from './shared/PreferencesBlock'
+import MailchimpIcon from './shared/MailchimpIcon'
+import { mailchimpOpenFor } from '@/lib/mailchimp-rollout'
 import { jobberClientUrl } from './shared/jobberLinks'
 import Timeline from './shared/Timeline'
 import CardTabs from './shared/CardTabs'
@@ -669,6 +671,15 @@ export default function ClientProfile({ clientId, people = [], currentUserId = n
       {/* Preferences — LIVE toggles (build 3): marketing opt-out
           (confirmed), snooze set/unset, drip pause/activate; the
           nurture-drip row hides with live business (v4 rule). */}
+      {/* The Mailchimp icon (Kevin, 2026-11-28): Mailchimp only — greying it
+          never takes them out of Nurturing. Shown only where Mailchimp is open. */}
+      {mailchimpOpenFor(c.location_uuid) && (
+        <div data-testid="profile-mailchimp">
+          <MailchimpIcon readOnly={readOnly} showLabel locationId={c.location_uuid}
+            person={{ id: c.id, name: c.name, email: c.email, mailchimp_choice: c.mailchimp_choice ?? null, mailchimp_status: c.mailchimp_status ?? null, marketing_opt_out: c.marketing_opt_out, marketing_unsubscribed_at: c.marketing_unsubscribed_at ?? null }}
+            onChanged={({ out }) => setData(d => d ? { ...d, client: { ...d.client, mailchimp_choice: out ? 'out' : null } } : d)} />
+        </div>
+      )}
       <PreferencesBlock
         client={c}
         openCount={open.length}

@@ -241,7 +241,12 @@ describe('manual trigger only, one guard, no second push path', () => {
   it('no cron entry points at the sync', () => {
     const vercel = JSON.parse(readFileSync(join(process.cwd(), 'vercel.json'), 'utf8'))
     const paths: string[] = vercel.crons.map((c: any) => c.path)
-    expect(paths.filter((p) => /mailchimp/i.test(p))).toEqual(['/api/cron/mailchimp-sweep'])
+    // 2026-11-28 (Kevin: Mailchimp is anyone past the Inbox, only where the
+    // set-up is finished): the hourly adds and retry — through the
+    // one-person add only (next test), never the batch sync.
+    expect(paths.filter((p) => /mailchimp/i.test(p))).toEqual(['/api/cron/mailchimp-sweep', '/api/cron/mailchimp-adds'])
+    const adds = readFileSync(join(process.cwd(), 'app/api/cron/mailchimp-adds/route.ts'), 'utf8')
+    expect(adds).not.toMatch(/mailchimp-sync|\/api\/mailchimp\/sync|method:\s*'POST'/)
     expect(paths.some((p) => /\/api\/mailchimp\/sync/.test(p))).toBe(false)
     const sweep = readFileSync(join(process.cwd(), 'app/api/cron/mailchimp-sweep/route.ts'), 'utf8')
     expect(sweep).not.toMatch(/mailchimp-sync|\/api\/mailchimp\/sync|method:\s*'POST'/)
@@ -256,7 +261,14 @@ describe('manual trigger only, one guard, no second push path', () => {
       `grep -rl "mailchimp-sync" app lib components --include="*.ts" --include="*.tsx" --include="*.jsx" || true`,
       { cwd: process.cwd(), encoding: 'utf8' },
     ).trim().split('\n').filter(Boolean).filter((f: string) => !f.includes('.test.'))
-    expect(hits.sort()).toEqual(['app/api/mailchimp/sync/route.ts', 'lib/mailchimp-sync.ts'].sort())
+    // 2026-11-28 (Kevin): TWO more doors, on purpose, both through
+    // addOneLeadToMailchimp only (which holds every lock this file pins):
+    // the hourly adds for people past the Inbox (lib/mailchimp-waiting.ts)
+    // and the Mailchimp icon's "put them back" (lib/mailchimp-icon.ts).
+    expect(hits.sort()).toEqual(['app/api/mailchimp/sync/route.ts', 'lib/mailchimp-icon.ts', 'lib/mailchimp-sync.ts', 'lib/mailchimp-waiting.ts'].sort())
+    const named = (f: string) => readFileSync(join(process.cwd(), f), 'utf8').match(/import\s*\{([^}]*)\}\s*from\s*'\.\/mailchimp-sync'/)![1].split(',').map((x) => x.trim()).sort()
+    expect(named('lib/mailchimp-waiting.ts')).toEqual(['ADD_ONE_WORDS', 'addOneLeadToMailchimp', 'liveClientStatuses', 'type AddOneOutcome', 'type AddOneResult'])
+    expect(named('lib/mailchimp-icon.ts')).toEqual(['addOneLeadToMailchimp', 'type AddOneResult'])
   })
 })
 

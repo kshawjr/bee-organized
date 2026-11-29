@@ -37,6 +37,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { T, NET, FONT, FONT_STYLESHEET_HREF } from '@/components/design/tokens'
 import { closedReasonLabel } from '@/components/hive/shared/engagementStatus'
 import { quickDates, todayYmd, fixedDateLabel, REMINDER_NOTE_MAX } from '@/lib/reminders'
+import MailchimpIcon from '@/components/hive/shared/MailchimpIcon'
 
 const CSS = `
 [data-nurture-sheet]{position:fixed;inset:0;z-index:400;display:flex;justify-content:flex-end;background:color-mix(in oklab,${T.primary} 30%,transparent);font-family:${FONT.ui};color:${T.foreground};animation:nu-fade 240ms ease-out both}
@@ -112,14 +113,15 @@ const money = (n) => (n == null || n === '' ? null : `$${Number(n).toLocaleStrin
 export const initials = (name) => String(name || '?').split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?'
 
 const WHY_NOT = {
-  excluded_location: 'at Test Location or in the transfer queue',
-  open_card: 'has an open card on the board',
-  archived: 'archived',
+  excluded_location: 'in the transfer queue',
+  archived: 'in the Recycle Bin',
   junk: 'marked junk',
-  too_new: 'added in the last 30 days',
-  had_job: 'had a job',
-  paid_or_won: 'has paid, or has a won card',
-  recent_activity: 'had an assessment or quote recently',
+  duplicate: 'closed as a duplicate or junk lead',
+  in_inbox: 'still in the Inbox',
+  open_card: 'has an open card on the board',
+  active_job: 'has a job under way',
+  quote_out: 'has a quote waiting for an answer',
+  assessment_booked: 'has an assessment booked',
 }
 
 const IconX = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
@@ -203,7 +205,6 @@ export default function NurtureSheet({ personId, onClose, fetchImpl = null, nowM
 
   const p = data?.person
   const v = data?.verdict
-  const quiet = data?.quietDays
 
   return (
     <div data-nurture-sheet>
@@ -230,6 +231,7 @@ export default function NurtureSheet({ personId, onClose, fetchImpl = null, nowM
                   {p.marketing?.state === 'unsubscribed' && <span className="nu-pill" data-tone="quiet" data-pill="unsubscribed">Said no to marketing: unsubscribed{p.marketing.at ? ` ${dayLabel(p.marketing.at)}` : ''}</span>}
                   {p.marketing?.state === 'opted_out' && <span className="nu-pill" data-tone="quiet" data-pill="opted-out">Said no to marketing</span>}
                 </div>
+                <div style={{ marginTop: 10 }} data-sheet-mailchimp><MailchimpIcon person={p} locationId={p.locationId} fetchImpl={fetchImpl} showLabel /></div>
                 {onOpenClient && <button type="button" className="nu-btn nu-open" onClick={() => onOpenClient(personId)} data-open-client={personId}>Open full client record</button>}
               </div>
             </div>
@@ -242,10 +244,12 @@ export default function NurtureSheet({ personId, onClose, fetchImpl = null, nowM
               <h3>Why they&rsquo;re here</h3>
               <ul className="nu-why">
                 <li><i />Added {dayLabel(p.createdAt)}, {daysAgo(p.createdAt, nowMs).toLocaleString()} days ago.</li>
-                <li><i />{data.jobs.some((j) => j.counts) ? 'Has had a job.' : 'Never had a job.'}</li>
                 <li data-why-card><i />{data.engagements.some((e) => !e.closedAt) ? 'Has an open card on the board.' : 'No open card on the board.'}</li>
+                <li data-why-job><i />{data.jobs.some((j) => j.active) ? 'Has a job under way.' : 'No job under way.'}</li>
+                <li data-why-quote><i />{data.quotes.some((q) => q.out) ? 'Has a quote waiting for an answer.' : 'No quote waiting for an answer.'}</li>
+                <li data-why-booked><i />{data.assessments.some((a) => a.booked) ? 'Has an assessment booked.' : 'No assessment booked.'}</li>
                 <li data-why-last><i />{v?.lastActivity
-                  ? `Last ${v.lastActivity.kind === 'quote' ? 'quote' : 'assessment'} ${dayLabel(v.lastActivity.at)}, ${daysAgo(v.lastActivity.at, nowMs).toLocaleString()} days ago. Nurturing starts ${quiet} days after the last assessment or quote.`
+                  ? `Last ${v.lastActivity.kind === 'quote' ? 'quote' : 'assessment'} ${dayLabel(v.lastActivity.at)}, ${daysAgo(v.lastActivity.at, nowMs).toLocaleString()} days ago.`
                   : 'No assessment or quote, ever.'}</li>
               </ul>
             </section>

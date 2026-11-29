@@ -226,8 +226,8 @@ describe('Show more on the Client List', () => {
   const headerSum = () => Array.from(host.querySelectorAll('[aria-label$=" group"]'))
     .reduce((s, h) => s + Number((h.textContent || '').split('·')[1].replace(/[^0-9]/g, '')), 0)
   const band = (label: string) => header(label)!.parentElement as HTMLElement
-  const rowNames = (label = 'Nurturing') => Array.from(band(label).querySelectorAll('.bee-grp-row p[title]')).map(p => p.getAttribute('title')!)
-  const open = async (label = 'Nurturing') => { await act(async () => { header(label)!.click() }); await flush() }
+  const rowNames = (label = 'Not active') => Array.from(band(label).querySelectorAll('.bee-grp-row p[title]')).map(p => p.getAttribute('title')!)
+  const open = async (label = 'Not active') => { await act(async () => { header(label)!.click() }); await flush() }
   const more = async () => { await act(async () => { (host.querySelector('[data-testid="clients-show-more"]') as HTMLElement).click() }); await flush() }
   const countLine = () => host.querySelector('[data-testid="clients-browse-count"]')?.textContent
   const type = async (value: string) => {
@@ -248,7 +248,7 @@ describe('Show more on the Client List', () => {
     const srv = browseServer(older, 25); (globalThis as any).fetch = srv.fn
     await mount(cutOffProps(loaded, older))
     expect(srv.fn).not.toHaveBeenCalled()
-    expect(headerCount('Nurturing')).toBe(140)
+    expect(headerCount('Not active')).toBe(140)
     expect(host.querySelector('[data-testid="clients-nurturing-browse-hint"]')).not.toBeNull()
     await open()
     expect(srv.seen.length).toBe(1)
@@ -264,7 +264,7 @@ describe('Show more on the Client List', () => {
     expect(loadedShown.length).toBe(8)
     expect(shown.length).toBe(33)
     expect(shown).toEqual([...shown].sort((a, b) => a.localeCompare(b)))
-    expect(headerCount('Nurturing')).toBe(140)
+    expect(headerCount('Not active')).toBe(140)
     expect(countLine()).toBe(`Showing ${shown.length} of 140 · ${140 - shown.length} more`)
   })
 
@@ -280,7 +280,7 @@ describe('Show more on the Client List', () => {
     expect(second.slice(0, first.length)).toEqual(first)          // appended, never reshuffled
     expect(srv.seen[1].searchParams.get('afterId')).toBe('S00024')  // carried on from the last row
     expect(countLine()).toBe(`Showing ${second.length} of 140 · ${140 - second.length} more`)
-    expect(headerCount('Nurturing')).toBe(140)
+    expect(headerCount('Not active')).toBe(140)
   })
 
   it('pressed to the end it lists every client: no duplicates, none missing, and then no button', async () => {
@@ -296,29 +296,29 @@ describe('Show more on the Client List', () => {
     expect([...all].sort()).toEqual([...loaded, ...older].map(p => p.name).sort())
     expect(srv.seen.length).toBe(4)    // 100 older clients, 25 at a time — and not one request more
     expect(host.querySelector('[data-testid="clients-browse-end"]')!.textContent).toBe("That's everyone — all 140 are showing.")
-    expect(headerCount('Nurturing')).toBe(140)
+    expect(headerCount('Not active')).toBe(140)
   })
 
   it('at Philadelphia Suburbs size: the first open is a page, and the end is all 18,830 — once each', async () => {
     const loaded = loadedNurturing(4906), older = olderClients(13924)
     const srv = browseServer(older, CLIENT_BROWSE_PAGE); (globalThis as any).fetch = srv.fn
     await mount(cutOffProps(loaded, older))
-    expect(headerCount('Nurturing')).toBe(18830)
+    expect(headerCount('Not active')).toBe(18830)
     await open()
-    const firstPage = band('Nurturing').querySelectorAll('.bee-grp-row').length
+    const firstPage = band('Not active').querySelectorAll('.bee-grp-row').length
     expect(firstPage).toBeGreaterThanOrEqual(500)
     expect(firstPage).toBeLessThan(1000)                       // a page — not 18,830, not 4,906
-    expect(band('Nurturing').querySelectorAll('.bee-grp-row-lazy').length).toBe(firstPage)   // off-screen rows are skipped by the browser
+    expect(band('Not active').querySelectorAll('.bee-grp-row-lazy').length).toBe(firstPage)   // off-screen rows are skipped by the browser
     let presses = 0, slowest = 0
     while (host.querySelector('[data-testid="clients-show-more"]')) {
       const t = performance.now(); await more(); slowest = Math.max(slowest, performance.now() - t)
       if (++presses > 40) throw new Error('never ended')
     }
-    const ids = Array.from(band('Nurturing').querySelectorAll('.bee-grp-row p[title]')).map(p => p.getAttribute('title')!)
+    const ids = Array.from(band('Not active').querySelectorAll('.bee-grp-row p[title]')).map(p => p.getAttribute('title')!)
     expect(ids.length).toBe(18830)
     expect(new Set(ids).size).toBe(18830)
     expect(srv.seen.length).toBe(28)                           // 13,924 / 500, rounded up
-    expect(headerCount('Nurturing')).toBe(18830)
+    expect(headerCount('Not active')).toBe(18830)
     ;(globalThis as any).__BROWSE_SLOWEST_PRESS_MS__ = Math.round(slowest)
   }, 240000)
 
@@ -335,7 +335,7 @@ describe('Show more on the Client List', () => {
     expect(rowNames()).not.toContain(older[2].name)
     expect(rowNames()).not.toContain(older[5].name)
     expect(rowNames().length).toBe(14)
-    expect(headerCount('Nurturing')).toBe(14)
+    expect(headerCount('Not active')).toBe(14)
     expect(headerCount('Client')).toBe(1)
     expect(headerCount('Active')).toBe(1)
     await open('Client')
@@ -351,7 +351,7 @@ describe('Show more on the Client List', () => {
     while (host.querySelector('[data-testid="clients-show-more"]')) await more()
     expect(rowNames().length).toBe(13)
     expect(new Set(rowNames()).size).toBe(13)
-    expect(headerCount('Nurturing')).toBe(13)
+    expect(headerCount('Not active')).toBe(13)
   })
 
   it('a failed page keeps what is showing, says so, and Try again carries on from the same place', async () => {
@@ -423,7 +423,7 @@ describe('Show more on the Client List', () => {
     const onOpenClient = vi.fn()
     await mount(cutOffProps(loaded, older, { onOpenClient }))
     await open()
-    const rows = Array.from(band('Nurturing').querySelectorAll('.bee-grp-row')) as HTMLElement[]
+    const rows = Array.from(band('Not active').querySelectorAll('.bee-grp-row')) as HTMLElement[]
     await act(async () => { rows[1].click() })
     const [id, siblings] = onOpenClient.mock.calls[0]
     expect(siblings.length).toBe(rows.length)
@@ -445,7 +445,7 @@ describe('Show more on the Client List', () => {
     const many = loadedNurturing(1200)
     await mount({ ...completeLoadProps(), people: many, engagements: [] })
     await open()
-    expect(band('Nurturing').querySelectorAll('.bee-grp-row').length).toBe(1200)
+    expect(band('Not active').querySelectorAll('.bee-grp-row').length).toBe(1200)
     expect(host.querySelector('[data-testid="clients-browse"]')).toBeNull()
     expect(host.querySelector('[data-testid="clients-show-more"]')).toBeNull()
     expect(host.querySelector('[data-testid="clients-nurturing-browse-hint"]')).toBeNull()

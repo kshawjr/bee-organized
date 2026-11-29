@@ -34,18 +34,29 @@ export const completeLoadProps = (): any => ({
 })
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 
+// 2026-11-28 (Kevin: only the Network tab uses the word "Nurturing"): the
+// Clients band keeps its key but is labelled "Not active", with a new line
+// under it. These two pairs put the old words back before hashing, so the
+// fixtures recorded before still prove NOTHING ELSE on the list moved.
+// lib/clients-not-active-label.test.tsx pins the new words themselves.
+export const NOT_ACTIVE_LABEL_UNDO: [string, string][] = [
+  ['Nothing on the go with you right now, and never paid for work.', 'No job on the go right now — worth staying in touch with.'],
+  ['Not active', 'Nurturing'],
+]
+export const undoNotActiveLabel = (html: string) => NOT_ACTIVE_LABEL_UNDO.reduce((h, [now, was]) => h.split(now).join(was), html)
+
 export async function completeLoadFingerprints(): Promise<{ collapsed: string; expanded: string; rows: number }> {
   const host = document.createElement('div'); document.body.appendChild(host)
   const root = createRoot(host)
   await act(async () => { root.render(<ClientGroupedList {...completeLoadProps()} />) })
   await act(async () => { await Promise.resolve() })
-  const collapsed = sha(host.innerHTML)
+  const collapsed = sha(undoNotActiveLabel(host.innerHTML))
   // open every band, the way a person does
   for (const h of Array.from(host.querySelectorAll('[role="button"][aria-expanded="false"]'))) {
     await act(async () => { (h as HTMLElement).click() })
   }
   await act(async () => { await Promise.resolve() })
-  const expanded = sha(host.innerHTML)
+  const expanded = sha(undoNotActiveLabel(host.innerHTML))
   const rows = host.querySelectorAll('.bee-grp-row').length
   await act(async () => root.unmount()); host.remove()
   return { collapsed, expanded, rows }

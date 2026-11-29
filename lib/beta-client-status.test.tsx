@@ -168,7 +168,7 @@ describe('ClientGroupedList — status definitions (issue 207)', () => {
       />
     )
     expect(html).toContain('Just arrived, and nobody')                 // New (apostrophe HTML-escaped downstream)
-    expect(html).toContain('No job on the go right now')               // Nurturing
+    expect(html).toContain('Nothing on the go with you right now')    // the Nurturing key, shown as Not active
     expect(html).toContain('The same people as your Engagements board') // Active
     expect(html).toContain('been paid for work')                      // Client
     // and the copy stays honest — Nurturing must NOT claim import provenance

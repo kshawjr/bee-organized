@@ -116,7 +116,7 @@ function StatusDot({ color }) {
 const STATUS_DEFS = {
   New:        "Just arrived, and nobody's reached out yet. They're in your Inbox.",
   Attempting: "You've reached out, but nothing's booked yet. Also in your Inbox.",
-  Nurturing:  'No job on the go right now — worth staying in touch with.',
+  Nurturing:  'Nothing on the go with you right now, and never paid for work.',
   Active:     'Working with them now — a request, assessment, quote or job under way. The same people as your Engagements board.',
   Client:     "You've finished and been paid for work. They can come back for more any time.",
   Past:       "You've been paid for work together before.",
@@ -448,8 +448,8 @@ export default function ClientGroupedList({ people = [], engagements = [], locFi
           return (
             <div key="nurturing-moved" data-testid="clients-nurturing-moved" style={{ border: `1px dashed ${T.hairline.strong}`, borderRadius: T.radius.card, padding: '12px 14px', marginBottom: '12px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 14px' }}>
               <p style={{ margin: 0, flex: '1 1 260px', fontSize: '12.5px', lineHeight: 1.45, color: T.ink.muted }}>
-                <b style={{ color: T.ink.primary }}>Nurturing has moved.</b>{' '}
-                People who showed interest but never started a job are now in Network &amp; Nurture, under Nurturing clients.
+                <b style={{ color: T.ink.primary }}>Not active clients are in Network &amp; Nurture.</b>{' '}
+                Everyone with nothing in play right now is listed there, under Nurturing.
                 {(q || tagFilter.length > 0) && movedCount > 0 && <> <span data-testid="clients-nurturing-moved-matches">{movedCount.toLocaleString()} who match {movedCount === 1 ? 'is' : 'are'} there.</span></>}
               </p>
               {onOpenNurturing && (

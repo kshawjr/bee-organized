@@ -24,7 +24,7 @@ import { supabaseService } from '@/lib/supabase-service'
 import { loadCaller } from '@/lib/crm'
 import { maySeeNewNetwork } from '@/lib/network/access'
 import { mayReadNetworkLocation } from '@/lib/network/route-access'
-import { NURTURING_QUIET_DAYS, isNurtureSort, searchNurture, sortNurture } from '@/lib/network/nurturing'
+import { isNurtureSort, searchNurture, sortNurture } from '@/lib/network/nurturing'
 import { loadNurturingList, loadNurtureTags, nurtureLocation } from '@/lib/network/nurturing-read'
 import { PAGE_SIZES, clampPage } from '@/lib/network/paging'
 
@@ -53,13 +53,12 @@ export async function GET(request: NextRequest) {
   try {
     const loc = await nurtureLocation(supabaseService, locationId)
     if (!loc) return NextResponse.json({ error: 'location_not_found' }, { status: 404 })
-    const [list, tags] = await Promise.all([loadNurturingList(supabaseService, loc), loadNurtureTags(supabaseService, loc.id)])
+    const [list, tags] = await Promise.all([loadNurturingList(supabaseService, loc, { refresh: p.get('fresh') === '1' }), loadNurtureTags(supabaseService, loc.id)])
     let rows = needsOnly ? list.rows.filter((r) => r.needsContactInfo) : list.rows
     rows = sortNurture(searchNurture(rows, q), sort)
     const page = clampPage(Math.floor(Number(p.get('page')) || 0), rows.length, size)
     return NextResponse.json({
       location: { id: loc.id, name: loc.name },
-      quietDays: NURTURING_QUIET_DAYS,
       excluded: !!list.excluded,
       counts: list.counts,
       total: rows.length,

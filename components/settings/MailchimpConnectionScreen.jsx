@@ -40,7 +40,7 @@
 //     design's own title ("Mailchimp · First sync"). The two small pop-ups
 //     (how to pause, disconnect) are windows, closed by their own buttons.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { T, R, FONT, SHADOW, alpha } from '@/components/design/tokens'
 import { IconUsers, IconClock, IconExternalLink, IconCheck } from '@/components/ui/icons'
 import { SyncResult } from '@/components/settings/MailchimpSyncAnswer'
@@ -245,6 +245,73 @@ export function RefusedPeople({ locationId, count, doFetch, onChanged }) {
                   <Btn variant="outline" data-testid="mc-refused-leave" disabled={!!busy} onClick={() => act(p, 'leave_out')}>Leave out</Btn>
                 </div>
               )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+// ── Waiting to go to Mailchimp (Kevin, 2026-11-28) ───────────────────────
+// People past the Inbox whom Bee Hub couldn't send yet — a live journey,
+// Mailchimp unreachable — with why, and the day Bee Hub stops trying (30 days
+// after they were first held up; lib/mailchimp-waiting.ts).
+// Bee Hub tries them again every hour. Anyone it gave up on in the last 30
+// days stays listed, saying so. Reads only; shown only when someone is here.
+const dayWords = (iso) => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? d.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' }) : null }
+export function waitingStatus(p) {
+  const day = dayWords(p.giveUpAt)
+  if (p.state === 'gave_up') return day ? `Bee Hub stopped trying on ${day}. They were not sent.` : 'Bee Hub stopped trying. They were not sent.'
+  return day ? `Bee Hub tries again every hour until ${day}, then stops.` : 'Bee Hub tries again every hour.'
+}
+export function waitingHint(p) {
+  if (p.state !== 'waiting') return null
+  if (p.reason === 'signup_flows_live') return 'Pause the journey in Mailchimp and they go within the hour.'
+  return null
+}
+export function WaitingPeople({ locationId, doFetch }) {
+  const [list, setList] = useState(null)
+  const [err, setErr] = useState(null)
+  const [open, setOpen] = useState(false)
+  // The screen makes a new doFetch every render: read it through a ref, so
+  // the list is read once per location, not on every render.
+  const fetchRef = useRef(doFetch)
+  fetchRef.current = doFetch
+  useEffect(() => {
+    let live = true
+    ;(async () => {
+      try {
+        const r = await fetchRef.current('/api/mailchimp/waiting?location_id=' + encodeURIComponent(locationId || ''), { cache: 'no-store' })
+        const j = await r.json().catch(() => ({}))
+        if (!live) return
+        if (!r.ok) { setErr(j.words || 'Who is waiting to go to Mailchimp couldn’t be read. Please try again.'); return }
+        setList(Array.isArray(j.people) ? j.people : [])
+      } catch { if (live) setErr('Who is waiting to go to Mailchimp couldn’t be read. Please try again.') }
+    })()
+    return () => { live = false }
+  }, [locationId])
+  if (err) return <p role="alert" data-testid="mc-waiting-error" style={{ fontSize: '13px', color: T.destructive }}>{err}</p>
+  if (!list || list.length === 0) return null
+  const waiting = list.filter((p) => p.state === 'waiting').length
+  const gaveUp = list.length - waiting
+  const head = waiting ? `${people(waiting)} waiting to go to Mailchimp` : `${people(gaveUp)} not sent to Mailchimp`
+  return (
+    <section aria-label="Waiting to go to Mailchimp" data-testid="mc-waiting" style={{ borderRadius: R.xl, border: `1px solid ${T.border}`, background: T.card, padding: '16px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+        <p data-testid="mc-waiting-line" style={{ fontSize: '14px', lineHeight: '20px', fontWeight: 700, color: T.foreground }}>{head}</p>
+        <button type="button" data-mcc-link data-testid="mc-waiting-toggle" aria-expanded={open} onClick={() => setOpen(!open)}><span>{open ? 'Hide' : 'See who'}</span></button>
+      </div>
+      <p style={{ ...small, marginTop: '4px' }}>These people are past your Inbox, but Bee Hub couldn’t send them yet. It tries again every hour and stops 30 days after they were first held up.{waiting && gaveUp ? ` ${people(gaveUp)} it stopped trying for ${gaveUp === 1 ? 'is' : 'are'} listed too.` : ''}</p>
+      {open && (
+        <ul data-testid="mc-waiting-list" style={{ listStyle: 'none', margin: '12px 0 0', padding: 0, display: 'grid', gap: '8px' }}>
+          {list.map((p) => (
+            <li key={p.id} data-testid="mc-waiting-person" data-state={p.state} style={{ borderTop: `1px solid ${T.border}`, paddingTop: '10px' }}>
+              <p style={{ fontSize: '14px', lineHeight: '20px', fontWeight: 700, color: T.foreground }}>{p.name || p.email || 'No name'}</p>
+              {p.email && p.name && <p style={{ ...small, wordBreak: 'break-all' }}>{p.email}</p>}
+              <p data-testid="mc-waiting-why" style={{ marginTop: '6px', fontSize: '13px', lineHeight: '18px', color: T.foreground }}><span style={{ fontWeight: 700 }}>Why:</span> {p.why}</p>
+              {waitingHint(p) && <p data-testid="mc-waiting-hint" style={{ ...small, marginTop: '4px' }}>{waitingHint(p)}</p>}
+              <p data-testid="mc-waiting-status" style={{ ...small, marginTop: '4px', color: p.state === 'gave_up' ? T.warning : T.mutedFg }}>{waitingStatus(p)}</p>
             </li>
           ))}
         </ul>
@@ -623,6 +690,7 @@ export default function MailchimpConnectionScreen({ locationId, accountName, lis
           {result && <SyncResult result={result} listName={listName} />}
           {err && <p role="alert" style={{ fontSize: '14px', color: T.destructive }}>{err}</p>}
 
+          <WaitingPeople locationId={locationId} doFetch={doFetch} />
           {ov && Number(ov.refused_count) > 0 && (
             <RefusedPeople locationId={locationId} count={Number(ov.refused_count)} doFetch={doFetch} onChanged={load} />
           )}

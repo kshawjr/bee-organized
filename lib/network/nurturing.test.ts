@@ -18,84 +18,111 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  NURTURING_QUIET_DAYS, NURTURING_MIN_AGE_DAYS, addressLine, assessmentAt, quoteAt, foldActivity, nurturingVerdict, nurturingSql,
-  needsContactInfo, searchNurture, sortNurture, nurtureName, nurturingCutoffs,
+  addressLine, assessmentAt, quoteAt, foldActivity, nurturingVerdict, nurturingSql,
+  needsContactInfo, searchNurture, sortNurture, nurtureName,
 } from './nurturing'
 
 const NOW = new Date('2026-11-20T03:00:00Z')
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86400000).toISOString()
 const lead = (over: any = {}) => ({ id: 'L1', created_at: daysAgo(400), archived_at: null, is_junk: false, email: 'a@b.com', phone: null, ...over })
 const fold = (a: any[] = [], q: any[] = [], j: any[] = [], c: any[] = []) => foldActivity(a, q, j, c)
-const v = (l: any, act = fold(), quiet?: number) => nurturingVerdict(l, act, NOW, quiet)
+const v = (l: any, act = fold()) => nurturingVerdict(l, act)
 
-describe('Kevin\'s rule, clause by clause', () => {
-  it('the settings are the brief\'s: 90 days quiet, 30 days old', () => {
-    expect(NURTURING_QUIET_DAYS).toBe(90)
-    expect(NURTURING_MIN_AGE_DAYS).toBe(30)
+// Kevin's table (2026-11-28 night), every line, as he confirmed it. A
+// "person" here is a website enquiry (import_source 'manual') unless said.
+const enquiry = (over: any = {}) => lead({ import_source: 'manual', created_at: daysAgo(10), ...over })
+const card = (over: any = {}) => ({ client_id: 'L1', closed_at: null, stage: 'Request', closed_reason: null, ...over })
+const inv = (o: any = {}) => foldActivity(o.a || [], o.q || [], o.j || [], o.c || [], o.inbox || {})
+const verdict = (l: any, o: any = {}) => nurturingVerdict(l, inv(o))
+
+describe('Nurturing is anyone with nothing in play (Kevin\'s table)', () => {
+  it('still in the Inbox: no', () => {
+    expect(verdict(enquiry())).toMatchObject({ nurturing: false, why: 'in_inbox' })
   })
-  it('a person with nothing, added long ago, is Nurturing', () => {
-    expect(v(lead())).toMatchObject({ nurturing: true, why: null, lastActivity: null })
+  it('sent to Jobber, request still open (an open card): no', () => {
+    const sent = { c: [card({ stage: 'Request' })], inbox: { service_requests: [{ lead_id: 'L1', requested_at: daysAgo(9) }] } }
+    expect(verdict(enquiry(), sent)).toMatchObject({ nurturing: false, why: 'open_card' })
   })
-  it('1. never had a job: any job takes them out, a deleted one does not', () => {
-    expect(v(lead(), fold([], [], [{ lead_id: 'L1', status: 'completed' }]))).toMatchObject({ nurturing: false, why: 'had_job' })
-    expect(v(lead(), fold([], [], [{ lead_id: 'L1', status: 'action_required' }]))).toMatchObject({ nurturing: false, why: 'had_job' })
-    expect(v(lead(), fold([], [], [{ lead_id: 'L1', status: 'deleted' }]))).toMatchObject({ nurturing: true })
+  it('assessment booked: no — even with no open card', () => {
+    const o = { a: [{ lead_id: 'L1', status: 'scheduled', scheduled_at: daysAgo(-3), created_at: daysAgo(5), completed_at: null }] }
+    expect(verdict(lead(), o)).toMatchObject({ nurturing: false, why: 'assessment_booked' })
   })
-  it('2. an assessment or quote inside 90 days takes them out; older than 90 keeps them in', () => {
-    expect(v(lead(), fold([{ lead_id: 'L1', created_at: daysAgo(89) }]))).toMatchObject({ nurturing: false, why: 'recent_activity' })
-    expect(v(lead(), fold([{ lead_id: 'L1', created_at: daysAgo(91) }]))).toMatchObject({ nurturing: true, lastActivity: { kind: 'assessment' } })
-    expect(v(lead(), fold([], [{ lead_id: 'L1', status: 'sent', created_at: daysAgo(200), sent_at: daysAgo(60) }]))).toMatchObject({ nurturing: false, why: 'recent_activity' })
-    expect(v(lead(), fold([], [{ lead_id: 'L1', status: 'approved', created_at: daysAgo(200), sent_at: daysAgo(120) }]))).toMatchObject({ nurturing: true, lastActivity: { kind: 'quote', at: daysAgo(120) } })
+  it('quote out, waiting on an answer: no — sent, awaiting response, changes requested', () => {
+    for (const status of ['sent', 'awaiting_response', 'changes_requested']) {
+      expect(verdict(lead(), { q: [{ lead_id: 'L1', status, created_at: daysAgo(400), sent_at: daysAgo(400) }] })).toMatchObject({ nurturing: false, why: 'quote_out' })
+    }
+    // an old quote that was answered does not hold them out
+    expect(verdict(lead(), { q: [{ lead_id: 'L1', status: 'approved', created_at: daysAgo(3) }] })).toMatchObject({ nurturing: true })
   })
-  it('2. the dates: assessment = latest of completed, scheduled, created; quote = latest of sent, created', () => {
-    expect(assessmentAt({ lead_id: 'x', created_at: daysAgo(300), scheduled_at: daysAgo(10), completed_at: daysAgo(200) })).toBe(daysAgo(10))
-    expect(assessmentAt({ lead_id: 'x', created_at: daysAgo(300), scheduled_at: null, completed_at: daysAgo(5) })).toBe(daysAgo(5))
-    expect(quoteAt({ lead_id: 'x', status: 'sent', created_at: daysAgo(10), sent_at: daysAgo(100) })).toBe(daysAgo(10))
-    // a future-scheduled assessment holds them out until 90 days after it
-    expect(v(lead(), fold([{ lead_id: 'L1', created_at: daysAgo(300), scheduled_at: daysAgo(-5) }]))).toMatchObject({ nurturing: false, why: 'recent_activity' })
+  it('job in progress: no — and "needs invoicing" (action_required) counts as active (Kevin)', () => {
+    for (const status of ['upcoming', 'today', 'late', 'in_progress', 'unscheduled', 'action_required']) {
+      expect(verdict(lead(), { j: [{ lead_id: 'L1', status }] })).toMatchObject({ nurturing: false, why: 'active_job' })
+    }
   })
-  it('2. a draft quote does not count at all, however recent', () => {
-    expect(quoteAt({ lead_id: 'x', status: 'draft', created_at: daysAgo(1) })).toBeNull()
-    expect(v(lead(), fold([], [{ lead_id: 'L1', status: 'draft', created_at: daysAgo(1), sent_at: null }]))).toMatchObject({ nurturing: true, lastActivity: null })
+  it('job finished: YES — a past client is Nurturing (the 2026-11-26 ruling is reversed)', () => {
+    const won = { j: [{ lead_id: 'L1', status: 'completed' }], c: [card({ stage: 'Closed Won', closed_at: daysAgo(20), closed_reason: 'won' })] }
+    expect(verdict(lead({ paid_amount: 14341.72, invoice_paid_at: daysAgo(20) }), won)).toMatchObject({ nurturing: true })
+    expect(verdict(lead(), { j: [{ lead_id: 'L1', status: 'archived' }] })).toMatchObject({ nurturing: true })
   })
-  it('2. a bare request does not count: requests are not even read by the rule', () => {
-    expect(foldActivity.length).toBe(3)
-    expect(nurturingSql()).not.toMatch(/service_requests/)
+  it('closed lost: YES, straight away — no 30-day wait, no 90 quiet days', () => {
+    const lost = { c: [card({ stage: 'Closed Lost', closed_at: daysAgo(0), closed_reason: 'Price too high' })], q: [{ lead_id: 'L1', status: 'archived', created_at: daysAgo(2) }] }
+    expect(verdict(enquiry({ created_at: daysAgo(1) }), lost)).toMatchObject({ nurturing: true })
   })
-  it('3. created in the last 30 days: not yet', () => {
-    expect(v(lead({ created_at: daysAgo(29) }))).toMatchObject({ nurturing: false, why: 'too_new' })
-    expect(v(lead({ created_at: daysAgo(31) }))).toMatchObject({ nurturing: true })
-    expect(v(lead({ created_at: null }))).toMatchObject({ nurturing: false, why: 'too_new' })
+  it('auto-closed after 35 quiet days: yes', () => {
+    const auto = { c: [card({ stage: 'Closed Lost', closed_at: daysAgo(0), closed_reason: 'No response' })] }
+    expect(verdict(enquiry({ created_at: daysAgo(36) }), auto)).toMatchObject({ nurturing: true })
   })
-  it('4. archived or junk: out', () => {
-    expect(v(lead({ archived_at: daysAgo(3) }))).toMatchObject({ nurturing: false, why: 'archived' })
-    expect(v(lead({ is_junk: true }))).toMatchObject({ nurturing: false, why: 'junk' })
-    expect(v(lead({ is_junk: null }))).toMatchObject({ nurturing: true })
+  it('a past client asks for a new estimate: drops off until that deal is won or lost', () => {
+    const before = { j: [{ lead_id: 'L1', status: 'completed' }], c: [card({ stage: 'Closed Won', closed_at: daysAgo(200) })] }
+    expect(verdict(lead({ import_source: 'jobber_initial' }), before)).toMatchObject({ nurturing: true })
+    const resub = { inbox: { resubmissions: [{ lead_id: 'L1', label: 'Webform resubmission', occurred_at: daysAgo(1) }] } }
+    expect(verdict(lead({ import_source: 'jobber_initial' }), { ...before, ...resub })).toMatchObject({ nurturing: false, why: 'in_inbox' })
+    const newDeal = { ...before, c: [...before.c, card({ stage: 'Estimate' })] }
+    expect(verdict(lead({ import_source: 'jobber_initial' }), newDeal)).toMatchObject({ nurturing: false, why: 'open_card' })
+    const lostAgain = { ...before, c: [...before.c, card({ stage: 'Closed Lost', closed_at: daysAgo(0), closed_reason: 'Timing not right' })] }
+    expect(verdict(lead({ import_source: 'jobber_initial' }), lostAgain)).toMatchObject({ nurturing: true })
+  })
+  it('Junk Lead or Duplicate: never, by any route', () => {
+    expect(verdict(lead({ is_junk: true }))).toMatchObject({ nurturing: false, why: 'junk' })
+    for (const closed_reason of ['Junk Lead', 'duplicate', 'duplicate_card']) {
+      expect(verdict(lead(), { c: [card({ stage: 'Closed Lost', closed_at: daysAgo(1), closed_reason })] })).toMatchObject({ nurturing: false, why: 'duplicate' })
+    }
+    // only the LATEST close decides: a duplicate card closed before a real close does not mark the person
+    const c = [card({ stage: 'Closed Lost', closed_at: daysAgo(30), closed_reason: 'duplicate_card' }), card({ stage: 'Closed Lost', closed_at: daysAgo(1), closed_reason: 'No response' })]
+    expect(verdict(lead(), { c })).toMatchObject({ nurturing: true })
+  })
+  it('the 30-day, 90-day and never-had-a-job rules are gone', () => {
+    expect(verdict(lead({ import_source: 'jobber_initial', created_at: daysAgo(1) }))).toMatchObject({ nurturing: true })
+    expect(verdict(lead(), { a: [{ lead_id: 'L1', status: 'completed', completed_at: daysAgo(2), created_at: daysAgo(9) }] })).toMatchObject({ nurturing: true, lastActivity: { kind: 'assessment' } })
+    expect(verdict(lead(), { j: [{ lead_id: 'L1', status: 'completed' }] })).toMatchObject({ nurturing: true })
+    expect(nurturingSql()).not.toMatch(/interval '(30|90) days'/)
+  })
+  it('the Inbox test is the Inbox\'s own: a Network move or a close after the enquiry takes them out of the Inbox', () => {
+    expect(verdict(enquiry(), { inbox: { networkMoved: ['L1'] } })).toMatchObject({ nurturing: true })
+    expect(verdict(enquiry(), { c: [card({ stage: 'Closed Lost', closed_at: daysAgo(20) })] })).toMatchObject({ nurturing: false, why: 'in_inbox' })
+  })
+  it('archived (Recycle Bin): out; the transfer queue: out; Test Location: IN', () => {
+    expect(verdict(lead({ archived_at: daysAgo(3) }))).toMatchObject({ nurturing: false, why: 'archived' })
+    expect(verdict(lead({ location_id: 'loc_other' }))).toMatchObject({ nurturing: false, why: 'excluded_location' })
+    expect(verdict(lead({ location_id: 'loc_test' }))).toMatchObject({ nurturing: true })
   })
   it('no email and no phone: STILL IN, flagged', () => {
-    const r = v(lead({ email: '  ', phone: null }))
-    expect(r).toMatchObject({ nurturing: true, needsContactInfo: true })
+    expect(verdict(lead({ email: '  ', phone: null }))).toMatchObject({ nurturing: true, needsContactInfo: true })
     expect(needsContactInfo({ email: null, phone: '(303) 555-0100' })).toBe(false)
-    expect(needsContactInfo({ email: 'x@y.z', phone: '' })).toBe(false)
   })
-  it('the 90 days is one value: changing it changes the verdict and the SQL', () => {
-    const act = fold([{ lead_id: 'L1', created_at: daysAgo(75) }])
-    expect(v(lead(), act).nurturing).toBe(false)
-    expect(v(lead(), act, 60).nurturing).toBe(true)
-    expect(nurturingSql()).toContain(`interval '${NURTURING_QUIET_DAYS} days'`)
-    expect(nurturingSql(60)).toContain("interval '60 days'")
-    expect(nurturingSql(60)).not.toContain("interval '90 days'")
-    expect(nurturingCutoffs(NOW, 60).quietBefore).toBe(daysAgo(60))
+  it('Nurturing never reads the Mailchimp icon: greyed or not, the same answer', () => {
+    expect(verdict(lead({ mailchimp_choice: 'out' }))).toEqual(verdict(lead({ mailchimp_choice: null })))
+    expect(readFileSync(join(__dirname, 'nurturing.ts'), 'utf8')).not.toMatch(/mailchimp_choice|nurture_choice\b(?!.*dead)/)
   })
-  it('the SQL carries every clause the code does', () => {
+  it('the dates for the last-activity line: assessment = latest of completed, scheduled, created; quote = latest of sent, created; a draft never', () => {
+    expect(assessmentAt({ lead_id: 'x', created_at: daysAgo(300), scheduled_at: daysAgo(10), completed_at: daysAgo(200) })).toBe(daysAgo(10))
+    expect(quoteAt({ lead_id: 'x', status: 'sent', created_at: daysAgo(10), sent_at: daysAgo(100) })).toBe(daysAgo(10))
+    expect(quoteAt({ lead_id: 'x', status: 'draft', created_at: daysAgo(1) })).toBeNull()
+  })
+  it('the SQL carries every clause the code does, and only reads', () => {
     const s = nurturingSql()
-    expect(s).toMatch(/status is distinct from 'deleted'/)
-    expect(s).toMatch(/status is distinct from 'draft'/)
-    expect(s).toMatch(/greatest\(completed_at, scheduled_at, created_at\)/)
-    expect(s).toMatch(/greatest\(sent_at, created_at\)/)
-    expect(s).toMatch(/archived_at is null/)
-    expect(s).toMatch(/is_junk is not true/)
-    expect(s).toContain(`interval '${NURTURING_MIN_AGE_DAYS} days'`)
+    for (const bit of [/archived_at is null/, /is_junk is not true/, /e\.closed_at is null/, /'completed', 'archived', 'deleted'/, /'sent', 'awaiting_response', 'changes_requested'/,
+      /a\.status = 'scheduled' and a\.completed_at is null/, /'Junk Lead', 'duplicate', 'duplicate_card'/, /Webform resubmission/, /interval '60 seconds'/, /p\.is_customer is not true/, /not in \('loc_other'\)/]) expect(s).toMatch(bit)
     expect(s).toMatch(/^with /)
     expect(s).not.toMatch(/\b(insert|update|delete|upsert|alter|drop|create)\b/i)
   })
@@ -229,33 +256,25 @@ beforeEach(() => {
   )
 })
 
-describe('rule 7: anyone who has ever paid, or has a won card, is never Nurturing (Kevin, 2026-11-20)', () => {
-  it('paid_amount above 0 rules them out', () => {
-    expect(v(lead({ paid_amount: 14341.72 }))).toMatchObject({ nurturing: false, why: 'paid_or_won' })
-    expect(v(lead({ paid_amount: '180' }))).toMatchObject({ nurturing: false, why: 'paid_or_won' })
-    expect(v(lead({ paid_amount: 0 }))).toMatchObject({ nurturing: true })
-    expect(v(lead({ paid_amount: -50 }))).toMatchObject({ nurturing: true })
+// Rule 7 (2026-11-20: anyone who paid or has a won card is never Nurturing)
+// is GONE (Kevin, 2026-11-28 night): a past client with a finished job IS.
+describe('paid, won or had a job: no longer keeps anyone out (2026-11-28)', () => {
+  it('paid, an invoice paid, a won card, a finished job: all Nurturing', () => {
+    expect(v(lead({ paid_amount: 14341.72 }))).toMatchObject({ nurturing: true })
+    expect(v(lead({ paid_amount: null, invoice_paid_at: '2026-08-12T00:00:00Z' }))).toMatchObject({ nurturing: true })
+    expect(v(lead(), fold([], [], [{ lead_id: 'L1', status: 'completed' }], [{ client_id: 'L1', closed_at: '2026-08-12T00:00:00Z', stage: 'Closed Won' }]))).toMatchObject({ nurturing: true })
   })
-  it('an invoice paid date rules them out, even with paid_amount empty', () => {
-    expect(v(lead({ paid_amount: null, invoice_paid_at: '2026-08-12T00:00:00Z' }))).toMatchObject({ nurturing: false, why: 'paid_or_won' })
-  })
-  it('a won card rules them out, open or closed, with no job and nothing paid', () => {
-    expect(v(lead(), fold([], [], [], [{ client_id: 'L1', closed_at: '2026-08-12T00:00:00Z', stage: 'Closed Won' }]))).toMatchObject({ nurturing: false, why: 'paid_or_won' })
-    expect(v(lead(), fold([], [], [], [{ client_id: 'L1', closed_at: '2026-08-12T00:00:00Z', stage: 'Closed Lost' }]))).toMatchObject({ nurturing: true })
-  })
-  it('the SQL carries all three checks', () => {
+  it('the SQL no longer asks about payments or won cards', () => {
     const s = nurturingSql()
-    expect(s).toContain('and coalesce(l.paid_amount, 0) <= 0')
-    expect(s).toContain('and l.invoice_paid_at is null')
-    expect(s).toContain("and not exists (select 1 from engagements e where e.client_id = l.id and e.stage = 'Closed Won')")
+    expect(s).not.toMatch(/paid_amount|invoice_paid_at|stage = 'Closed Won'/)
   })
-  it('the list leaves out a won card at the location', async () => {
+  it('the list now includes a won, paid client at the location', async () => {
     h.state.tables.engagements.push({ id: 'e-won', client_id: pid(7), location_uuid: PHILLY, stage: 'Closed Won', closed_at: '2026-08-12T00:00:00Z' })
     h.state.tables.leads.find((l) => l.id === pid(8))!.paid_amount = 370
     const j = await (await getList(`location_id=${PHILLY}&size=100`)).json()
     const ids = j.rows.map((r: any) => r.id)
-    expect(ids).not.toContain(pid(7))
-    expect(ids).not.toContain(pid(8))
+    expect(ids).toContain(pid(7))
+    expect(ids).toContain(pid(8))
   })
 })
 
@@ -272,21 +291,24 @@ describe('Kevin\'s answers, 2026-11-20', () => {
     const j = await (await getList(`location_id=${PHILLY}&size=100`)).json()
     expect(j.rows.map((r: any) => r.name)).toContain('Closed Lost')
   })
-  it('3. nobody from Test Location or the transfer queue is listed, and nothing there is even read', async () => {
-    for (const loc of [TEST_LOC, QUEUE]) {
+  it('3. nobody from the transfer queue is listed, and nothing there is even read; Test Location IS in (Kevin, 2026-11-28)', async () => {
+    const t = await (await getList(`location_id=${TEST_LOC}`)).json()
+    expect(t).toMatchObject({ excluded: false, total: 1 })
+    expect(t.rows.map((r: any) => r.name)).toEqual(['Sandbox Sam'])
+    for (const loc of [QUEUE]) {
       h.state.calls = []
       const j = await (await getList(`location_id=${loc}`)).json()
       expect(j).toMatchObject({ excluded: true, total: 0, rows: [], counts: { nurturing: 0 } })
       // slice 8 also reads the tag list; no person and no activity is read
       expect(h.state.calls.map((c) => c.table).sort()).toEqual(['hub_users', 'locations', 'lookups'])
     }
-    expect(v(lead({ location_id: 'loc_test' }))).toMatchObject({ nurturing: false, why: 'excluded_location' })
+    expect(v(lead({ location_id: 'loc_test' }))).toMatchObject({ nurturing: true })
     expect(v(lead({ location_id: 'loc_other' }))).toMatchObject({ nurturing: false, why: 'excluded_location' })
     expect(v(lead({ location_id: 'loc_tulsa' }))).toMatchObject({ nurturing: true })
   })
   it('the SQL carries both new clauses', () => {
-    expect(nurturingSql()).toContain("and l.location_id not in ('loc_test', 'loc_other')")
-    expect(nurturingSql()).toContain('and not exists (select 1 from engagements e where e.client_id = l.id and e.closed_at is null)')
+    expect(nurturingSql()).toContain("and f.location_id not in ('loc_other')")
+    expect(nurturingSql()).toContain('and not exists (select 1 from engagements e where e.client_id = f.id and e.closed_at is null)')
   })
   it('the person view knows about the open card too', async () => {
     const j = await (await personRoute.GET({} as any, { params: Promise.resolve({ id: pid(905) }) })).json()
@@ -295,17 +317,18 @@ describe('Kevin\'s answers, 2026-11-20', () => {
 })
 
 describe('the list route', () => {
-  it('lists the Nurturing people at ONE location, flags no-contact, leaves out job, junk, recent and other locations', async () => {
+  it('lists the Nurturing people at ONE location, flags no-contact, leaves out a quote out, junk and other locations — a finished job is IN', async () => {
     const res = await getList(`location_id=${PHILLY}&size=100`)
     expect(res.status).toBe(200)
     const j = await res.json()
     const names = j.rows.map((r: any) => r.name)
-    expect(j.total).toBe(32) // 30 + No Contact + Closed Lost
+    expect(j.total).toBe(33) // 30 + No Contact + Closed Lost + Had Job (finished, 2026-11-28)
     expect(names).toContain('No Contact')
+    expect(names).toContain('Had Job')
     expect(j.rows.find((r: any) => r.name === 'No Contact').needsContactInfo).toBe(true)
-    for (const out of ['Had Job', 'Junk', 'Fresh Quote', 'Elsewhere']) expect(names).not.toContain(out)
-    expect(j.counts).toEqual({ nurturing: 32, needsContactInfo: 1, hadQuoteOrAssessment: 0 })
-    expect(j.quietDays).toBe(NURTURING_QUIET_DAYS)
+    for (const out of ['Junk', 'Fresh Quote', 'Elsewhere', 'Open Card']) expect(names).not.toContain(out)
+    expect(j.counts).toEqual({ nurturing: 33, needsContactInfo: 1, hadQuoteOrAssessment: 0 })
+    expect(j.quietDays).toBeUndefined()
     expect(j.location).toEqual({ id: PHILLY, name: 'Philadelphia Suburbs' })
   })
   it('the "Needs contact info" filter finds them', async () => {
@@ -341,7 +364,7 @@ describe('the list route', () => {
     expect(j.page).toBe(2)
     const last = await (await getList(`location_id=${PHILLY}&size=10&page=999`)).json()
     expect(last.page).toBe(3)
-    expect(last.rows).toHaveLength(2)
+    expect(last.rows).toHaveLength(3)
     const odd = await (await getList(`location_id=${PHILLY}&size=7`)).json()
     expect(odd.size).toBe(25)
   })
@@ -394,7 +417,7 @@ describe('18,826 people at one location', () => {
 })
 
 describe('one person', () => {
-  it('opens a lead with its own fields and the rule\'s verdict, and reads no partner table', async () => {
+  it('opens a lead with its own fields and the rule\'s verdict; of the partner tables it reads only this person\'s own Network move (the Inbox test)', async () => {
     h.state.tables.assessments = [{ id: 'a1', lead_id: pid(1), status: 'completed', created_at: '2025-03-01T00:00:00Z', scheduled_at: '2025-03-02T00:00:00Z', completed_at: '2025-03-02T00:00:00Z' }]
     h.state.tables.quotes.push({ id: 'q2', lead_id: pid(1), status: 'draft', created_at: new Date().toISOString(), total: 900 })
     const res = await personRoute.GET({} as any, { params: Promise.resolve({ id: pid(1) }) })
@@ -403,8 +426,8 @@ describe('one person', () => {
     expect(j.person.name).toBe('Person 00001')
     expect(j.verdict).toMatchObject({ nurturing: true, lastActivity: { kind: 'assessment' } })
     expect(j.quotes[0]).toMatchObject({ status: 'draft', counts: false })
-    expect(j.quietDays).toBe(NURTURING_QUIET_DAYS)
-    expect(h.state.calls.map((c) => c.table)).not.toContain('partners')
+    expect(j.quietDays).toBeUndefined()
+    expect(h.state.calls.filter((c) => c.table === 'partners')).toHaveLength(1)
     expect(h.state.calls.map((c) => c.table)).not.toContain('partner_tags')
   })
   it('not a uuid: 400; nobody by that id: 404', async () => {
@@ -441,9 +464,8 @@ describe('the reads write nothing', () => {
     expect(Object.keys(listRoute).filter((k) => /^(GET|POST|PATCH|PUT|DELETE)$/.test(k))).toEqual(['GET'])
     expect(Object.keys(personRoute).filter((k) => /^(GET|POST|PATCH|PUT|DELETE)$/.test(k))).toEqual(['GET'])
   })
-  it('the 90 is typed in exactly one place: the rule file', () => {
-    for (const f of [...FILES, 'components/network/NurturingScreen.jsx', 'components/network/NurtureSheet.jsx'].filter((x) => x !== 'lib/network/nurturing.ts')) expect(code(f), f).not.toMatch(/\b90\b/)
-    expect(code('lib/network/nurturing.ts').match(/\b90\b/g)).toHaveLength(1)
+  it('no day count decides Nurturing any more: no 30 or 90 in the rule, the reads or the screens (2026-11-28)', () => {
+    for (const f of [...FILES, 'components/network/NurturingScreen.jsx', 'components/network/NurtureSheet.jsx']) expect(code(f), f).not.toMatch(/\b(30|90)\b(?!%)|quietDays|QUIET_DAYS|MIN_AGE/)
   })
 })
 
@@ -453,8 +475,19 @@ describe('who the Clients band calls Nurturing, and Show more, are untouched', (
   // changed. (The list file itself changes on purpose in slice 9: it hides the
   // band behind the Network gate; lib/network/slice9-band.test.tsx undoes
   // exactly those lines and checks the rest is the same file.)
-  const sha = (f: string) => require('node:crypto').createHash('sha256').update(readFileSync(join(process.cwd(), f))).digest('hex')
+  const LABEL_NOW = `  // Kevin, 2026-11-28: only the Network tab uses the word "Nurturing". The
+  // band keeps its key (the Mailchimp status tag and every caller read the
+  // key, not this label); owners see "Not active" here.
+  Nurturing:  { label: 'Not active',      styleKey: 'Nurturing' },`
+  const LABEL_WAS = `  Nurturing:  { label: 'Nurturing',       styleKey: 'Nurturing' },`
+  const sha = (f: string) => {
+    let src = readFileSync(join(process.cwd(), f), 'utf8')
+    if (f.endsWith('clientStatus.js')) { expect(src.split(LABEL_NOW).length - 1).toBe(1); src = src.replace(LABEL_NOW, LABEL_WAS) }
+    return require('node:crypto').createHash('sha256').update(src).digest('hex')
+  }
   it.each([
+    // clientStatus.js: who the band holds is untouched; only its LABEL changed
+    // (2026-11-28, "Not active"), so that one named change is put back first.
     ['components/hive/shared/clientStatus.js', '07b76c1cbba5abed47b4fe22b738d8f14c355ad3b5ae2e625184ba53a14eb0d2'],
     ['app/api/clients/browse/route.ts', '83c87bc084c60b112796f26b0f9fabe71a172106924a00f970c3d3a03ae164ba'],
     ['lib/hub-working-clients.ts', '1f0256023aa65f756c11e86602f46242b848a65e53361abf99cae043cb05a5b1'],

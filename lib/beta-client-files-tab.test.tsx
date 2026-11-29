@@ -336,6 +336,19 @@ describe('nothing outside the Files tab changed, by fingerprint', () => {
   // Take THESE lines back out, put the old ones back, and the file must be,
   // byte for byte, the file at 57331f8. Anything else I touched fails this.
   const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+  // 2026-11-28 (Kevin: the Mailchimp icon on a person): its two imports and
+  // its block, named, taken out before the Files tab's own undo.
+  const withoutMailchimpIcon = (src: string) => {
+    const lines: [string, string][] = [
+      ["import MailchimpIcon from './shared/MailchimpIcon'\nimport { mailchimpOpenFor } from '@/lib/mailchimp-rollout'\n", ''],
+    ]
+    let out = lines.reduce((x, [now, was]) => { expect(x.split(now).length - 1, now.slice(0, 50)).toBe(1); return x.replace(now, was) }, src)
+    const a = out.indexOf('      {/* The Mailchimp icon (Kevin, 2026-11-28)')
+    const b = out.indexOf('      <PreferencesBlock\n')
+    expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a)
+    out = out.slice(0, a) + out.slice(b)
+    return out
+  }
   const undo = (src: string, steps: [string, string][]) => steps.reduce((s, [now, was]) => {
     expect(s.split(now).length - 1, `expected exactly once: ${now.slice(0, 60)}…`).toBe(1)
     return s.replace(now, was)
@@ -351,7 +364,7 @@ describe('nothing outside the Files tab changed, by fingerprint', () => {
 
   it('source — the client card: five named changes, nothing else', () => {
     const p = 'components/hive/ClientProfile.jsx'
-    const back = undo(withoutLiveJobReopen(p, readFileSync(p, 'utf8')), [ // the live-job note (2026-11-21) out first
+    const back = undo(withoutLiveJobReopen(p, withoutMailchimpIcon(readFileSync(p, 'utf8'))), [ // the live-job note (2026-11-21) and the Mailchimp icon (2026-11-28) out first
       ["import FilesTab, { useClientFiles } from './shared/FilesTab'\n", ''],
       ['IconCheck, IconX, IconMapPin,', 'IconCheck, IconX, IconPaperclip, IconMapPin,'],
       ['  const clientFiles = useClientFiles({ leadId: c?.id || null })\n', ''],

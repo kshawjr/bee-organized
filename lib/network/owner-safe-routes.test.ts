@@ -122,7 +122,9 @@ function seed() {
     city: null, zip: null, created_at: OLD, archived_at: null, is_junk: false, marketing_opt_out: false, marketing_unsubscribed_at: null, paid_amount: 0, invoice_paid_at: null,
     company: null, address: null, street2: null, state: null, source: null, project_type: null, request_details: null, notes: null, preferred_contact: null, referred_by_kind: null,
   }))
-  const quotes = (['HOME', 'AWAY', 'PAUSED'] as Where[]).map((w) => ({ id: `q-${w}`, lead_id: L[w], location_id: `loc_${w.toLowerCase()}`, status: 'sent', sent_at: OLD, created_at: OLD }))
+  // 2026-11-28 (the new Nurturing rule): a quote still 'sent' is a quote OUT, which holds
+  // a person out of Nurturing; these stand for an old, answered quote, so 'approved'.
+  const quotes = (['HOME', 'AWAY', 'PAUSED'] as Where[]).map((w) => ({ id: `q-${w}`, lead_id: L[w], location_id: `loc_${w.toLowerCase()}`, status: 'approved', sent_at: OLD, created_at: OLD }))
   const lookups = (['HOME', 'AWAY', 'PAUSED'] as Where[]).map((w) => ({ id: TAG[w], label: `${w} tag`, location_id: LOCS[w], is_active: true, category: 'tags', list: 'tags', type: 'tag', attrs: { shows_on: ['clients', 'network'] }, icon: null }))
   return { locations, partners, leads, quotes, lookups, assessments: [], jobs: [], engagements: [], service_requests: [], lead_tags: [], partner_tags: [], touchpoints: [], reminders: [], hub_users: [], companies: [], import_mappings: [] }
 }

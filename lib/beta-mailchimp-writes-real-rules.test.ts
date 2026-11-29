@@ -115,6 +115,8 @@ const RUN_TIME: Record<string, string> = {
   'lib/mailchimp-pull.ts leads insert': 'lib/mailchimp-pull.test.ts runs newLeadRow through enforceRealRules',
   // 2026-11-27: the import's tag links (one row per matching tag).
   'lib/mailchimp-pull.ts lead_tags upsert': 'lib/mailchimp-pull.test.ts runs a tagged import through enforceRealRules',
+  // 2026-11-28: the Mailchimp icon — grey (the choice, how it was pressed) and light (the whole choice cleared).
+  'lib/mailchimp-icon.ts leads update': 'lib/nurturing-mailchimp-live.test.ts runs greyIcon (closed_lost, nurturing_add, icon) and lightIcon through enforceRealRules',
 }
 
 describe('every Mailchimp write in the source names real columns and values the rules accept', () => {
