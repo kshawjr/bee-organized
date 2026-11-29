@@ -374,3 +374,66 @@ describe('the real database rules', () => {
     for (const u of h.updates) expect(Object.keys(u.patch).sort()).toEqual(['mailchimp_status', 'mailchimp_sync_error', 'updated_at'])
   })
 })
+
+describe('two status tags, not one (Kevin, 2026-11-28): what they are to us, and where they are now', () => {
+  // A Mailchimp that also answers the tag (static segment) calls, and records
+  // which tags each address was given.
+  function taggingMailchimp() {
+    const given: Record<string, string[]> = {}
+    const names = new Map<string, string>()
+    let n = 0
+    const ok = (b: any = {}) => ({ status: 200, text: async () => JSON.stringify(b), headers: { get: () => null } })
+    const fetchImpl = async (url: string, init: any) => {
+      const body = init.body ? JSON.parse(init.body) : undefined
+      if (/\/segments\?/.test(url) && init.method === 'GET') return ok({ segments: [], total_items: 0 })
+      if (/\/segments$/.test(url) && init.method === 'POST') { const id = String(++n); names.set(id, body.name); return ok({ id, name: body.name }) }
+      const m = /\/segments\/([^/?]+)$/.exec(url)
+      if (m && init.method === 'POST') { for (const e of body.members_to_add || []) (given[e] ||= []).push(names.get(decodeURIComponent(m[1]))!); return ok({ members_added: body.members_to_add, errors: [] }) }
+      if (init.method === 'GET') return { status: 404, text: async () => '{}', headers: { get: () => null } }
+      return ok({ new_members: (body?.members || []).map((x: any) => ({ email_address: x.email_address })), errors: [] })
+    }
+    const readFlowsImpl = async () => ({ ok: true, mustPause: [], tagFlows: [], kevinConditional: [], signupFlows: [], fingerprint: 'f' }) as any
+    return { given, deps: { fetchImpl: fetchImpl as any, readFlowsImpl, loadSuppressed: async () => new Set<string>(), sleep: async () => {}, now: () => NOW } }
+  }
+  const tagsOf = async (id: string, setup: () => void) => {
+    world([person(id, { project_type: null, source: null })]); setup()
+    const mc = taggingMailchimp()
+    const r = await addOneLeadToMailchimp(id, mc.deps)
+    expect(r.outcome, id).toBe('added')
+    return mc.given[`${id.toLowerCase()}@example.com`] || []
+  }
+  it('a past client, job finished, won card: "Client" and "Nurturing"', async () => {
+    expect(await tagsOf('W', () => {
+      h.tables.engagements.push({ client_id: 'W', stage: 'Closed Won', closed_at: iso(NOW - 30 * DAY), closed_reason: 'won' })
+      h.tables.jobs.push({ lead_id: 'W', status: 'completed', created_at: iso(NOW - 40 * DAY) })
+      lead('W').paid_amount = 900
+    })).toEqual(['Client', 'Nurturing'])
+  })
+  it('paid before, no won card, a quote out now: "Past client" and "Active"', async () => {
+    expect(await tagsOf('P', () => {
+      lead('P').paid_amount = 180
+      h.tables.quotes.push({ lead_id: 'P', status: 'awaiting_response', created_at: iso(NOW - 2 * DAY) })
+    })).toEqual(['Past client', 'Active'])
+  })
+  it('closed lost straight from the Inbox, never bought: "Never" and "Nurturing"', async () => {
+    expect(await tagsOf('L', () => {
+      lead('L').jobber_request_id = null
+      h.tables.engagements.push({ client_id: 'L', stage: 'Closed Lost', closed_at: iso(NOW - HOUR), closed_reason: 'Price too high' })
+    })).toEqual(['Never', 'Nurturing'])
+  })
+  it('a won client with a new job under way: "Client" and "Active" — the two facts move apart', async () => {
+    expect(await tagsOf('A', () => {
+      h.tables.engagements.push({ client_id: 'A', stage: 'Closed Won', closed_at: iso(NOW - 300 * DAY), closed_reason: 'won' }, { client_id: 'A', stage: 'Job in Progress', closed_at: null })
+      h.tables.jobs.push({ lead_id: 'A', status: 'action_required', created_at: iso(NOW - DAY) })
+    })).toEqual(['Client', 'Active'])
+  })
+  it('never bought, an assessment booked: "Never" and "Active"', async () => {
+    expect(await tagsOf('B', () => {
+      h.tables.assessments = [{ lead_id: 'B', status: 'scheduled', scheduled_at: iso(NOW + 3 * DAY), completed_at: null, created_at: iso(NOW - DAY) }]
+    })).toEqual(['Never', 'Active'])
+  })
+  it('the old single Clients-status tag is gone', () => {
+    const src = readFileSync('lib/mailchimp-sync.ts', 'utf8')
+    expect(src).not.toMatch(/clientStatus: status/)
+  })
+})

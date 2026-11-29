@@ -160,15 +160,17 @@ describe('the subscriber hash and the tags', () => {
       .toBe('62eeb292278cc15f5817cb78f7790b08')
   })
 
-  it('tags = project type + source + live status + the junction tag labels', () => {
+  // 2026-11-28 (Kevin): two status tags, not one — what they are to us, and
+  // where they are now (lib/mailchimp-status-tags.ts).
+  it('tags = project type + source + the two status tags + the junction tag labels', () => {
     expect(buildMemberTags({
-      projectType: 'Moving', source: 'Website', clientStatus: 'New', leadTags: ['VIP'],
-    })).toEqual(['Moving', 'Website', 'New', 'VIP'])
+      projectType: 'Moving', source: 'Website', buyer: 'Past client', stage: 'Nurturing', leadTags: ['VIP'],
+    })).toEqual(['Moving', 'Website', 'Past client', 'Nurturing', 'VIP'])
   })
 
   it('trims, drops empties, and dedupes case-insensitively (first casing wins)', () => {
     expect(buildMemberTags({
-      projectType: '  Moving ', source: '', clientStatus: null,
+      projectType: '  Moving ', source: '', buyer: null, stage: null,
       leadTags: ['moving', 'VIP', ' vip ', '', '   ', null, 42],
     })).toEqual(['Moving', 'VIP'])
   })

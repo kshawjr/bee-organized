@@ -1,0 +1,36 @@
+// lib/mailchimp-status-tags.ts
+// ─────────────────────────────────────────────────────────────
+// THE TWO STATUS TAGS a person carries into Mailchimp (Kevin, 2026-11-28
+// night: "send both tags, not one … They are separate facts.")
+//
+//   1. WHAT THEY ARE TO US — from the Clients status's own tests:
+//        'Client'       a Closed Won card, ever
+//        'Past client'  no won card, but paid for work (paid_amount above 0)
+//        'Never'        neither
+//   2. WHERE THEY ARE NOW — from the Nurturing tab's rule (lib/network/nurturing.ts):
+//        'Nurturing'    nothing in play
+//        'Active'       something in play: an open card, a job under way,
+//                       a quote out, an assessment booked
+//      Nobody else gets this tag (the Inbox, junk and duplicates are never
+//      sent to Mailchimp at all).
+//
+// They replace the single Clients-status tag ('New', 'Nurturing', 'Client'…)
+// sent before. Pure: no I/O.
+// ─────────────────────────────────────────────────────────────
+
+import type { NurtureVerdict } from './network/nurturing'
+
+export const BUYER_TAGS = ['Client', 'Past client', 'Never'] as const
+export const STAGE_TAGS = ['Nurturing', 'Active'] as const
+
+export function buyerTag(args: { won: boolean; paidAmount?: unknown }): (typeof BUYER_TAGS)[number] {
+  if (args.won) return 'Client'
+  if ((Number(args.paidAmount) || 0) > 0) return 'Past client'
+  return 'Never'
+}
+
+const IN_PLAY = new Set(['open_card', 'active_job', 'quote_out', 'assessment_booked'])
+export function stageTag(v: Pick<NurtureVerdict, 'nurturing' | 'why'>): (typeof STAGE_TAGS)[number] | null {
+  if (v.nurturing) return 'Nurturing'
+  return v.why && IN_PLAY.has(v.why) ? 'Active' : null
+}

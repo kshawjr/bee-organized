@@ -82,7 +82,8 @@ import { isIncluded, matchedByPhone } from './mailchimp-review'
 import { emailKey } from './mailchimp-rules'
 import { scrub } from './mailchimp-audience-look'
 import { mailchimpOpenFor } from './mailchimp-rollout'
-import { DUPLICATE_REASONS } from './network/nurturing'
+import { DUPLICATE_REASONS, foldActivity, nurturingVerdict } from './network/nurturing'
+import { buyerTag, stageTag } from './mailchimp-status-tags'
 import { restoreArchivedMember, BEE_HUB_ARCHIVED } from './mailchimp-member-archive'
 // clientStatus.js is an untyped pure JS module — typed at the boundary, same
 // as lib/hub-all-overview.ts does, so the arguments stay checked.
@@ -108,7 +109,9 @@ export const TIME_BUDGET_MS = 45_000
 export const FIRST_SYNC_DATE = 'mailchimp_first_sync_at'
 
 // ── Tags ──────────────────────────────────────────────────────
-// project_type + source + the LIVE derived client status + the lead's tag
+// project_type + source + the TWO status tags (Kevin, 2026-11-28: what they
+// are to us — Client / Past client / Never — and where they are now —
+// Nurturing / Active; lib/mailchimp-status-tags.ts) + the lead's tag
 // LABELS from the lead_tags junction (tag_lookup_id → lookups.label — the
 // same resolution _hub-page.tsx does; leads.tags the COLUMN is a write-orphan
 // nothing populates, so it is deliberately not read here). Trimmed, empties
@@ -117,13 +120,15 @@ export const FIRST_SYNC_DATE = 'mailchimp_first_sync_at'
 export function buildMemberTags(args: {
   projectType?: string | null
   source?: string | null
-  clientStatus?: string | null
+  buyer?: string | null
+  stage?: string | null
   leadTags?: unknown
 }): string[] {
   const raw: Array<string | null | undefined> = [
     args.projectType,
     args.source,
-    args.clientStatus,
+    args.buyer,
+    args.stage,
     ...(Array.isArray(args.leadTags) ? args.leadTags : []),
   ]
   const out: string[] = []
@@ -650,25 +655,31 @@ async function loadRowsAndTagsWithStatus(db: any, ids: string[], nowMs: number):
   const jobsByLead: Record<string, any[]> = {}
   const networkMoved = new Set<string>()
   const touchByLead: Record<string, any[]> = {}
+  const assessByLead: Record<string, any[]> = {}
+  const cardsByLead: Record<string, any[]> = {}
   const leadTagRows: Array<{ lead_id: string; tag_lookup_id: string }> = []
   for (let i = 0; i < ids.length; i += 200) {
     const chunk = ids.slice(i, i + 200)
-    const [leadRes, engRes, touchRes, tagRes, srRes, quoteRes, jobRes, partnerRes] = await Promise.all([
+    const [leadRes, engRes, touchRes, tagRes, srRes, quoteRes, jobRes, partnerRes, assessRes] = await Promise.all([
       db.from('leads').select('*').in('id', chunk),
-      db.from('engagements').select('client_id, stage, closed_at').in('client_id', chunk),
+      db.from('engagements').select('client_id, stage, closed_at, closed_reason').in('client_id', chunk),
       // ⚠️ `kind`, not `type` — the COLUMN is touchpoints.kind.
       db.from('touchpoints').select('lead_id, kind, label, occurred_at').in('lead_id', chunk),
       db.from('lead_tags').select('lead_id, tag_lookup_id').in('lead_id', chunk),
       db.from('service_requests').select('lead_id, requested_at, created_at').in('lead_id', chunk),
-      db.from('quotes').select('lead_id, created_at').in('lead_id', chunk),
-      db.from('jobs').select('lead_id, created_at').in('lead_id', chunk),
+      db.from('quotes').select('lead_id, status, sent_at, created_at').in('lead_id', chunk),
+      db.from('jobs').select('lead_id, status, created_at').in('lead_id', chunk),
       db.from('partners').select('customer_lead_id, is_customer').is('deleted_at', null).in('customer_lead_id', chunk),
+      // the Nurturing / Active tag reads the tab's rule, which needs booked assessments
+      db.from('assessments').select('lead_id, status, completed_at, scheduled_at, created_at').in('lead_id', chunk),
     ])
-    for (const [name, r] of [['leads', leadRes], ['engagements', engRes], ['touchpoints', touchRes], ['lead_tags', tagRes], ['service_requests', srRes], ['quotes', quoteRes], ['jobs', jobRes], ['partners', partnerRes]] as const) {
+    for (const [name, r] of [['leads', leadRes], ['engagements', engRes], ['touchpoints', touchRes], ['lead_tags', tagRes], ['service_requests', srRes], ['quotes', quoteRes], ['jobs', jobRes], ['partners', partnerRes], ['assessments', assessRes]] as const) {
       if ((r as any).error) throw new Error(`${name} read failed: ${(r as any).error.message}`)
     }
     for (const l of leadRes.data || []) rowsById[l.id] = l
+    for (const a of assessRes?.data || []) (assessByLead[a.lead_id] ||= []).push(a)
     for (const e of engRes.data || []) {
+      (cardsByLead[e.client_id] ||= []).push(e)
       engagementCounts[e.client_id] = (engagementCounts[e.client_id] || 0) + 1
       if (e.stage === 'Closed Won') wonIds.add(e.client_id)
       if (e.stage !== 'Closed Won' && e.stage !== 'Closed Lost') openIds.add(e.client_id)
@@ -705,7 +716,14 @@ async function loadRowsAndTagsWithStatus(db: any, ids: string[], nowMs: number):
     })
     const status = deriveClientStatus(person, openIds, nowMs, wonIds)
     statusById[id] = status
-    tagsById[id] = buildMemberTags({ projectType: row.project_type, source: row.source, clientStatus: status, leadTags: labelsByLead[id] || [] })
+    // The two status tags (lib/mailchimp-status-tags.ts): what they are to us,
+    // and where they are now by the Nurturing tab's own rule.
+    const folded = foldActivity(assessByLead[id] || [], quotesByLead[id] || [], jobsByLead[id] || [], cardsByLead[id] || [], {
+      service_requests: srByLead[id] || [], resubmissions: touchByLead[id] || [], networkMoved: networkMoved.has(id) ? [id] : [],
+    })
+    const buyer = buyerTag({ won: wonIds.has(id), paidAmount: row.paid_amount })
+    const stage = stageTag(nurturingVerdict(row, folded))
+    tagsById[id] = buildMemberTags({ projectType: row.project_type, source: row.source, buyer, stage, leadTags: labelsByLead[id] || [] })
   }
   return { rowsById, tagsById, statusById }
 }
