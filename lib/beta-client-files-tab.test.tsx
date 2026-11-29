@@ -343,8 +343,10 @@ describe('nothing outside the Files tab changed, by fingerprint', () => {
       ["import MailchimpIcon from './shared/MailchimpIcon'\nimport { mailchimpOpenFor } from '@/lib/mailchimp-rollout'\n", ''],
     ]
     let out = lines.reduce((x, [now, was]) => { expect(x.split(now).length - 1, now.slice(0, 50)).toBe(1); return x.replace(now, was) }, src)
-    const a = out.indexOf('      {/* The Mailchimp icon (Kevin, 2026-11-28)')
-    const b = out.indexOf('      <PreferencesBlock\n')
+    // Moved to the header's top-right corner tools on 2026-11-29 (Kevin's
+    // Lovable match): the block now sits just before the AssigneeCorner.
+    const a = out.indexOf('        {/* The Mailchimp icon (Kevin, 2026-11-28; moved 2026-11-29)')
+    const b = out.indexOf('        {c && (\n          <AssigneeCorner')
     expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a)
     out = out.slice(0, a) + out.slice(b)
     return out

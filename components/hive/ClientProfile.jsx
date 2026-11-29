@@ -671,15 +671,6 @@ export default function ClientProfile({ clientId, people = [], currentUserId = n
       {/* Preferences — LIVE toggles (build 3): marketing opt-out
           (confirmed), snooze set/unset, drip pause/activate; the
           nurture-drip row hides with live business (v4 rule). */}
-      {/* The Mailchimp icon (Kevin, 2026-11-28): Mailchimp only — greying it
-          never takes them out of Nurturing. Shown only where Mailchimp is open. */}
-      {mailchimpOpenFor(c.location_uuid) && (
-        <div data-testid="profile-mailchimp">
-          <MailchimpIcon readOnly={readOnly} showLabel locationId={c.location_uuid}
-            person={{ id: c.id, name: c.name, email: c.email, mailchimp_choice: c.mailchimp_choice ?? null, mailchimp_status: c.mailchimp_status ?? null, marketing_opt_out: c.marketing_opt_out, marketing_unsubscribed_at: c.marketing_unsubscribed_at ?? null }}
-            onChanged={({ out }) => setData(d => d ? { ...d, client: { ...d.client, mailchimp_choice: out ? 'out' : null } } : d)} />
-        </div>
-      )}
       <PreferencesBlock
         client={c}
         openCount={open.length}
@@ -1153,6 +1144,18 @@ export default function ClientProfile({ clientId, people = [], currentUserId = n
             Empty → a dashed ghost disc that reads "click to assign". Gated
             on the client load so it never flashes a ghost before the
             assignees fetch settles. */}
+        {/* The Mailchimp icon (Kevin, 2026-11-28; moved 2026-11-29): Mailchimp
+            only — greying it never takes them out of Nurturing. Top right, as
+            the Lovable design places it on the person sheet (the design has no
+            full record; Kevin chose the same corner): 24px, no words, first in
+            the corner tools under the close button. Shown only where Mailchimp is open. */}
+        {c && mailchimpOpenFor(c.location_uuid) && (
+          <span data-testid="profile-mailchimp" style={{ display: 'inline-flex', flexShrink: 0 }}>
+            <MailchimpIcon readOnly={readOnly} size={24} locationId={c.location_uuid}
+              person={{ id: c.id, name: c.name, email: c.email, mailchimp_choice: c.mailchimp_choice ?? null, mailchimp_status: c.mailchimp_status ?? null, marketing_opt_out: c.marketing_opt_out, marketing_unsubscribed_at: c.marketing_unsubscribed_at ?? null }}
+              onChanged={({ out }) => setData(d => d ? { ...d, client: { ...d.client, mailchimp_choice: out ? 'out' : null } } : d)} />
+          </span>
+        )}
         {c && (
           <AssigneeCorner
             assignees={assignees}

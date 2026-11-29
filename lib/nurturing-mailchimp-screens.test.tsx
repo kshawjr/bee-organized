@@ -84,7 +84,7 @@ describe('the Mailchimp icon on a person', () => {
     await w.done()
   })
   it('appears on the person record, the Nurturing rows and sheet, the Inbox close and the Add', () => {
-    expect(readFileSync('components/hive/ClientProfile.jsx', 'utf8')).toMatch(/<MailchimpIcon readOnly=\{readOnly\} showLabel locationId=\{c\.location_uuid\}/)
+    expect(readFileSync('components/hive/ClientProfile.jsx', 'utf8')).toMatch(/<MailchimpIcon readOnly=\{readOnly\} size=\{24\} locationId=\{c\.location_uuid\}/)
     expect(readFileSync('components/network/NurturingScreen.jsx', 'utf8')).toContain('<MailchimpIcon person={r} locationId={locationId}')
     expect(readFileSync('components/network/NurtureSheet.jsx', 'utf8')).toContain('<MailchimpIcon person={p} locationId={p.locationId}')
     expect(readFileSync('components/hive/InboxScreen.jsx', 'utf8')).toContain('mailchimpFor={{ locationId: closeLostFor.locationId, email: closeLostFor.email }}')

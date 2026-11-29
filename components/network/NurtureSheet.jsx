@@ -49,6 +49,7 @@ const CSS = `
 @keyframes nu-in{from{transform:translateX(24px);opacity:0}}
 [data-nurture-sheet] .nu-top{position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:space-between;min-height:52px;padding:4px 24px;background:${T.card}}
 [data-nurture-sheet] .nu-eyebrow{font-size:11.2px!important;font-weight:700;text-transform:uppercase;color:${T.mutedFg};margin:0}
+[data-nurture-sheet] .nu-tools{display:flex;align-items:center;gap:2px}
 [data-nurture-sheet] .nu-close{display:grid;place-items:center;width:44px;height:44px;margin-right:-10px;border-radius:10px;color:${T.mutedFg}}
 [data-nurture-sheet] .nu-close:hover{background:${T.muted};color:${T.primary}}
 [data-nurture-sheet] .nu-mast{background:${T.card};border-bottom:1px solid ${T.border};padding:8px 24px 20px}
@@ -213,7 +214,12 @@ export default function NurtureSheet({ personId, onClose, fetchImpl = null, nowM
       <aside ref={sheet} className="nu-sheet" role="dialog" aria-modal="true" aria-label={p ? `Nurturing details for ${p.name}` : 'Nurturing details'} tabIndex={-1} data-nurture-person={personId}>
         <div className="nu-top">
           <p className="nu-eyebrow">Nurturing client{p?.locationName ? ` · ${p.locationName}` : ''}</p>
-          <button type="button" className="nu-close" onClick={onClose} aria-label="Close" title="Close" data-close><IconX /></button>
+          <div className="nu-tools">
+            {/* The Mailchimp icon where the Lovable design puts it (PersonCard
+                contact-top-tools): top right, beside Close, 24px, no words. */}
+            {p && <span data-sheet-mailchimp><MailchimpIcon person={p} locationId={p.locationId} fetchImpl={fetchImpl} size={24} /></span>}
+            <button type="button" className="nu-close" onClick={onClose} aria-label="Close" title="Close" data-close><IconX /></button>
+          </div>
         </div>
         <div className="nu-mast">
           {problem && <p className="nu-quiet" role="alert" data-sheet-problem>We couldn&rsquo;t open this person ({problem}). Nothing has been changed.</p>}
@@ -231,7 +237,6 @@ export default function NurtureSheet({ personId, onClose, fetchImpl = null, nowM
                   {p.marketing?.state === 'unsubscribed' && <span className="nu-pill" data-tone="quiet" data-pill="unsubscribed">Said no to marketing: unsubscribed{p.marketing.at ? ` ${dayLabel(p.marketing.at)}` : ''}</span>}
                   {p.marketing?.state === 'opted_out' && <span className="nu-pill" data-tone="quiet" data-pill="opted-out">Said no to marketing</span>}
                 </div>
-                <div style={{ marginTop: 10 }} data-sheet-mailchimp><MailchimpIcon person={p} locationId={p.locationId} fetchImpl={fetchImpl} showLabel /></div>
                 {onOpenClient && <button type="button" className="nu-btn nu-open" onClick={() => onOpenClient(personId)} data-open-client={personId}>Open full client record</button>}
               </div>
             </div>

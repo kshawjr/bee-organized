@@ -117,7 +117,9 @@ const CSS = `
 [data-nurture-ui] .nn-rowwrap[data-even]{background:color-mix(in oklab,${NET.nurtureSoft} 30%,${T.card})}
 [data-nurture-ui] .nn-rowwrap[data-picked]{background:color-mix(in oklab,${T.primary} 9%,${T.card})}
 [data-nurture-ui] .nn-rowwrap > .nn-row{flex:1;border-bottom:0;background:transparent}
-[data-nurture-ui] .nn-mc{display:flex;align-items:center;padding:0 12px 0 4px;flex-shrink:0}
+[data-nurture-ui] .nn-mc{display:flex;align-items:center;padding:0;margin-right:-6px;flex-shrink:0}
+[data-nurture-ui] .nn-rowwrap > .nn-chev{display:flex;align-items:center;padding:0 16px 0 4px;cursor:pointer}
+[data-nurture-ui] .nn-rowwrap:hover{background:color-mix(in oklab,${T.muted} 60%,${T.card})}
 [data-nurture-ui] .nn-check{display:flex;align-items:center;justify-content:center;flex:0 0 44px;cursor:pointer}
 [data-nurture-ui] .nn-check input,[data-nurture-ui] .nn-selectpage input{width:18px;height:18px;accent-color:${T.primary};cursor:pointer}
 [data-nurture-ui] .nn-selectbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 13px;border-bottom:1px solid ${T.border};font-size:12.5px;color:${T.mutedFg}}
@@ -356,10 +358,13 @@ export default function NurturingScreen({ locationId, locationName = null, fetch
                     <span className="nn-sub" style={{ display: 'block' }}>Added {dayLabel(r.createdAt)}<span className="nn-mobile-only">{' · '}{rowSide(r)}</span></span>
                   </span>
                   <span className="nn-side">{rowSide(r)}</span>
-                  <span className="nn-chev"><IconChevron /></span>
                 </button>
-                  {/* The Mailchimp icon (Mailchimp only: greying never takes anyone out of Nurturing). */}
-                  <span className="nn-mc" data-row-mailchimp={r.id}><MailchimpIcon person={r} locationId={locationId} fetchImpl={fetchImpl} size={36} /></span>
+                  {/* The Mailchimp icon (Mailchimp only: greying never takes anyone out of Nurturing).
+                      Where the Lovable design puts it: on the right, after the last-activity line,
+                      just before the arrow, 16px. It stays its own one-tap button (Kevin, 2026-11-29),
+                      so the arrow sits after it and opens the person like the rest of the row. */}
+                  <span className="nn-mc" data-row-mailchimp={r.id}><MailchimpIcon person={r} locationId={locationId} fetchImpl={fetchImpl} size={16} fade={0.3} /></span>
+                  <span className="nn-chev" aria-hidden="true" onClick={() => setOpenId(r.id)}><IconChevron /></span>
                 </div>
                 )
               })}
