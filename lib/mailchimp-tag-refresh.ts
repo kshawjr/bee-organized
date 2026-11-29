@@ -29,9 +29,10 @@
 //   · THE OLD SINGLE-STATUS TAGS (Kevin, 2026-11-28): Bee Hub used to send ONE
 //     status tag, from this exact list — New, Attempting, Nurturing, Active,
 //     Client, Past, no_contact (every value components/hive/shared/
-//     clientStatus.js ever returned, checked in git from 0f35def on). Nurturing,
-//     Active and Client are the new tags' own names and are kept current
-//     above. The other four — OLD_STATUS_TAGS — are removed, but only:
+//     clientStatus.js ever returned, checked in git from 0f35def on), and the
+//     plain two-tag names sent before the "Bee Hub: " prefix (Client, Past
+//     client, Never, Nurturing, Active). OLD_STATUS_TAGS are removed ONCE per
+//     contact (while it has no "Bee Hub: " tag yet), and only:
 //       · spelled exactly as Bee Hub sent them (same capitals), and
 //       · never when that name is one of the person's own Bee Hub tags,
 //         project type or source (Bee Hub sends those too), and
@@ -56,13 +57,13 @@ import { apiBase } from './mailchimp'
 import { emailKey } from './mailchimp-rules'
 import { memberHash } from './mailchimp-member-archive'
 import { locationReady } from './mailchimp-waiting'
-import { BUYER_TAGS, STAGE_TAGS } from './mailchimp-status-tags'
+import { BUYER_TAGS, STAGE_TAGS, STATUS_TAG_PREFIX } from './mailchimp-status-tags'
 import { TAG_CATEGORY } from './tags'
 
 export const REFRESH_BATCH = 200
 export const STATUS_TAGS: readonly string[] = [...BUYER_TAGS, ...STAGE_TAGS]
 const IS_STATUS = new Map(STATUS_TAGS.map((t) => [t.toLowerCase(), t]))
-const BUYER_RANK: Record<string, number> = { Client: 3, 'Past client': 2, Never: 1 }
+const BUYER_RANK: Record<string, number> = { 'Bee Hub: Client': 3, 'Bee Hub: Past client': 2, 'Bee Hub: Never': 1 }
 
 type Deps = {
   db?: any
@@ -99,21 +100,32 @@ export function tagPlan(have: readonly string[], want: { buyer: string; stage: s
 
 /** Pure: two records, one address — the strongest fact wins; their own tags are pooled. */
 export function mergeWants(ws: Array<{ buyer: string; stage: string | null; own?: string[] }>) {
-  let buyer = 'Never', stage: string | null = null
+  let buyer = 'Bee Hub: Never', stage: string | null = null
   const own: string[] = []
   for (const w of ws) {
     own.push(...(w.own || []))
     if ((BUYER_RANK[w.buyer] || 0) > (BUYER_RANK[buyer] || 0)) buyer = w.buyer
-    if (w.stage === 'Active' || (w.stage === 'Nurturing' && stage !== 'Active')) stage = w.stage
+    if (w.stage === 'Bee Hub: Active' || (w.stage === 'Bee Hub: Nurturing' && stage !== 'Bee Hub: Active')) stage = w.stage
   }
   return { buyer, stage, own }
 }
 
-/** The single-status tag's values that are not one of the new tags' names. Exact spelling. */
-export const OLD_STATUS_TAGS: readonly string[] = ['New', 'Attempting', 'Past', 'no_contact']
+/**
+ * Every status tag Bee Hub ever sent WITHOUT the "Bee Hub: " prefix, exact
+ * spelling: the old single tag's values (New, Attempting, Nurturing, Active,
+ * Client, Past, no_contact) and the two-tag names sent plain before the
+ * prefix (Client, Past client, Never, Nurturing, Active).
+ */
+export const OLD_STATUS_TAGS: readonly string[] = ['New', 'Attempting', 'Past', 'no_contact', 'Client', 'Past client', 'Never', 'Nurturing', 'Active']
 
-/** Pure: the old status tags to clear from one contact. */
+/**
+ * Pure: the plain-name status tags to clear from one contact — ONCE: only
+ * while the contact carries no "Bee Hub: " tag yet. Once the refresh has
+ * given them their prefixed tags, a plain "Active" or "Client" that appears
+ * later was put there by someone else and is never touched.
+ */
 export function oldTagsToClear(have: readonly string[], own: readonly string[], ownerNames: ReadonlySet<string>): string[] {
+  if (have.some((t) => t.startsWith(STATUS_TAG_PREFIX))) return []
   const mine = new Set(own.map((t) => t.trim().toLowerCase()))
   return OLD_STATUS_TAGS.filter((t) => have.includes(t) && !mine.has(t.toLowerCase()) && !ownerNames.has(t.toLowerCase()))
 }
