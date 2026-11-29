@@ -54,6 +54,7 @@
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto'
 import { supabaseService } from './supabase-service'
+import { mailchimpOpenFor } from './mailchimp-rollout'
 
 export const MAILCHIMP_OAUTH_STATE_COOKIE = 'bh_mailchimp_oauth'
 
@@ -67,7 +68,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export type MailchimpTarget =
   | { ok: true; locationUuid: string; role: string }
-  | { ok: false; reason: 'no_hub_user' | 'forbidden' | 'no_location' | 'location_not_found' }
+  | { ok: false; reason: TargetRefusal }
+
+export type TargetRefusal = 'no_hub_user' | 'forbidden' | 'no_location' | 'location_not_found' | 'coming_soon'
 
 // Resolve BOTH "may this caller connect Mailchimp" and "to which location" in
 // ONE call. Fusing them is the point: a two-call shape (authorize here, pick
@@ -76,7 +79,29 @@ export type MailchimpTarget =
 //
 // Takes the SESSION client so the hub_users read runs under RLS as the caller,
 // matching the sibling write routes.
+//
+// THE ROLL-OUT CHECK (Kevin, 2026-11-29). Until roll-out, Mailchimp is
+// "Coming soon" everywhere but the locations in lib/mailchimp-rollout.ts. That
+// used to be on screen only, so typing a route's address got round it. Now it
+// is here, in the one lock every Mailchimp route already goes through, and it
+// is ON unless a route says otherwise: a route added later is shut by default.
+// Only Disconnect passes { evenComingSoon: true }, on purpose: clearing a
+// connection must always be possible. (The read-only status route is shut
+// too: the screen asks it only for a finished, open connection.)
+// The rule is the same for every role, super admin included: the screen greys
+// the card for everyone, and the server now agrees.
 export async function resolveMailchimpTarget(
+  supabase: { from: (table: string) => any },
+  userId: string,
+  requestedIdOrSlug: string | null | undefined,
+  opts: { evenComingSoon?: boolean } = {},
+): Promise<MailchimpTarget> {
+  const t = await resolveCallerLocation(supabase, userId, requestedIdOrSlug)
+  if (t.ok && !opts.evenComingSoon && !mailchimpOpenFor(t.locationUuid)) return { ok: false, reason: 'coming_soon' }
+  return t
+}
+
+async function resolveCallerLocation(
   supabase: { from: (table: string) => any },
   userId: string,
   requestedIdOrSlug: string | null | undefined,
@@ -128,8 +153,13 @@ export async function resolveMailchimpTarget(
 // connect Mailchimp to. That is an authorization fact, so it is a 403, and the
 // message says so rather than implying a lookup ran and came back empty.
 export function targetFailureResponse(
-  reason: 'no_hub_user' | 'forbidden' | 'no_location' | 'location_not_found',
+  reason: TargetRefusal,
 ): { status: number; error: string } {
+  // Their own location, and the caller is allowed in general — Mailchimp just
+  // is not open there yet. Said plainly, so it is never read as "you may not".
+  if (reason === 'coming_soon') {
+    return { status: 403, error: 'mailchimp_coming_soon' }
+  }
   if (reason === 'location_not_found') {
     return { status: 404, error: 'location not found' }
   }
