@@ -208,6 +208,26 @@ type Deps = {
   saidNoImpl?: (emails: string[]) => Promise<Set<string>>
   partnerBlockImpl?: (db: any, partnerId: string) => Promise<string | null>
   open?: (locationUuid: string) => boolean
+  /** Reads only — Bee Hub and Mailchimp GETs, the journey check included —
+   *  and reports what it WOULD send. Nothing is written anywhere, and the
+   *  changed records stay on the list for the real run. */
+  dryRun?: boolean
+  /** Only this location (the on-demand run, app/api/mailchimp/live-run). */
+  onlyLocation?: string
+}
+
+/** One contact in a dry run: what the real run would do, and why not if held. */
+export type PreviewLine = {
+  email: string
+  records: string[]
+  action: 'add' | 'put_back' | 'already_there' | 'left_alone' | 'update' | 'unsubscribe' | 'archive' | 'email_change' | 'held'
+  inMailchimpNow?: string
+  names?: { FNAME?: string; LNAME?: string } | null
+  tagAdds?: string[]
+  tagRemoves?: string[]
+  tagsHeld?: string[]
+  held?: string
+  renameFrom?: string
 }
 
 export type LiveReport = {
@@ -217,6 +237,9 @@ export type LiveReport = {
   tagsAdded: number; tagsRemoved: number; tagsHeld: string[]
   held: number; gaveUp: number; refused: number; notReady: number
   stopped: string | null
+  dryRun?: boolean
+  journeys?: { readable: boolean; signupLive: string[]; tagLive: string[]; otherLive: string[] }
+  preview?: PreviewLine[]
 }
 
 async function partnerBlock(db: any, partnerId: string): Promise<string | null> {
@@ -261,7 +284,7 @@ export async function runLiveSync(deps: Deps = {}): Promise<LiveReport> {
   const now = deps.now || Date.now
   const start = now()
   const startIso = new Date(start).toISOString()
-  const report: LiveReport = { due: 0, locations: 0, added: 0, restored: 0, updated: 0, unsubscribed: 0, archived: 0, tagsAdded: 0, tagsRemoved: 0, tagsHeld: [], held: 0, gaveUp: 0, refused: 0, notReady: 0, stopped: null }
+  const report: LiveReport = { due: 0, locations: 0, added: 0, restored: 0, updated: 0, unsubscribed: 0, archived: 0, tagsAdded: 0, tagsRemoved: 0, tagsHeld: [], held: 0, gaveUp: 0, refused: 0, notReady: 0, stopped: null, ...(deps.dryRun ? { dryRun: true, preview: [] } : {}) }
 
   const { data: due, error: dueErr } = await db.from('mailchimp_changes').select('kind, record_id, changed_at, held_since, held_reason, tries')
     .lte('next_try_at', startIso).order('changed_at', { ascending: true }).limit(DUE_LIMIT)
@@ -300,6 +323,7 @@ export async function runLiveSync(deps: Deps = {}): Promise<LiveReport> {
   const outcomes = new Map<string, Outcome>()
   const note = (k: string, o: Outcome) => { const was = outcomes.get(k) || {}; outcomes.set(k, { held: was.held || o.held, gaveUp: was.gaveUp || o.gaveUp }) }
   const notReadyKeys = new Set<string>()
+  if (deps.onlyLocation) for (const l of Array.from(byLocation.keys())) if (l !== deps.onlyLocation) byLocation.delete(l)
   for (const [loc, set] of Array.from(byLocation.entries())) {
     if (now() - start > LIVE_TIME_BUDGET_MS) { report.stopped = 'time_budget'; for (const k of Array.from(set)) note(k, { held: 'time' }); continue }
     report.locations++
@@ -308,11 +332,17 @@ export async function runLiveSync(deps: Deps = {}): Promise<LiveReport> {
     for (const [k, o] of Array.from(r.entries())) note(k, o)
   }
 
+  // A dry run writes nothing: every changed record stays for the real run.
+  if (deps.dryRun) { console.info('[mailchimp-live] dry run', JSON.stringify({ due: report.due, contacts: report.preview?.length || 0 })); return report }
+
   // Close each changed record: done → off the list (unless it changed again
   // during this run); held → tried again next run, given up after 30 days.
+  // Only the records this run looked at (onlyLocation leaves the rest alone).
+  const looked = new Set<string>(Array.from(byLocation.values()).flatMap((x) => Array.from(x)))
   const nowIso = new Date(now()).toISOString()
   for (const d of due) {
     const k = rkey(d.kind, d.record_id)
+    if (deps.onlyLocation && !looked.has(k)) continue
     const o = outcomes.get(k)
     if (o?.held === 'time') continue
     if (notReadyKeys.has(k) && !o) {
@@ -485,16 +515,48 @@ async function runLocation(locationUuid: string, changedKeys: string[], sentByRe
 
   for (const it of items) if (it.plan.kind === 'hold') for (const k of keysOfMember(it.email)) out.set(k, { held: it.plan.reason })
   const work = items.filter((it) => it.plan.kind !== 'none' && it.plan.kind !== 'hold')
+  const preview = (line: PreviewLine) => { report.preview?.push(line) }
+  if (deps.dryRun) for (const it of items) if (it.plan.kind === 'hold') preview({ email: it.email, records: keysOfMember(it.email), action: 'held', held: it.plan.reason })
   if (!work.length) return out
 
   // THE JOURNEY CHECK, fresh, right before this location's sends.
   const readNow = () => flowsOf({ token, serverPrefix: prefix, listId, fetchImpl: doFetch, sleep })
   const flows = await readNow()
-  if (!flows.ok) { for (const it of work) for (const k of keysOfMember(it.email)) out.set(k, { held: 'mailchimp_unreadable' }); return out }
+  if (!flows.ok) {
+    if (deps.dryRun) { report.journeys = { readable: false, signupLive: [], tagLive: [], otherLive: [] }; for (const it of work) preview({ email: it.email, records: keysOfMember(it.email), action: 'held', held: 'mailchimp_unreadable' }) }
+    for (const it of work) for (const k of keysOfMember(it.email)) out.set(k, { held: 'mailchimp_unreadable' }); return out
+  }
   const signupLive = flows.mustPause.length > 0
   const liveTag = new Set(flows.tagFlows.map((f) => lc(String(f.tag || ''))).filter(Boolean))
   for (const c of flows.kevinConditional || []) liveTag.add(lc(c.tag))
   const otherLive = flows.flows.some((f) => f.live && f.start === 'other')
+
+  // THE DRY RUN stops here: what each contact would get, asked of Mailchimp
+  // with GETs only (is the address there now, and in what state). Nothing written.
+  if (deps.dryRun) {
+    report.journeys = { readable: true, signupLive: flows.mustPause.map((f) => f.name), tagLive: Array.from(liveTag), otherLive: flows.flows.filter((f) => f.live && f.start === 'other').map((f) => f.name) }
+    for (const it of work) {
+      const records = keysOfMember(it.email)
+      const p = it.plan
+      if (p.kind === 'archive') { preview({ email: it.email, records, action: 'archive' }); continue }
+      if (p.kind === 'unsubscribe') { preview({ email: it.email, records, action: 'unsubscribe' }); continue }
+      if (p.kind !== 'in') continue
+      const look = await mcGetStatus(doFetch, sleep, token, `${base}lists/${encodeURIComponent(listId)}/members/${memberHash(it.renameFrom || it.email)}?fields=status`)
+      const there = look === 'unreadable' ? 'unreadable' : look === 'absent' ? 'not there' : look.status
+      const tagAdds = otherLive ? [] : p.tagAdds.filter((t) => !liveTag.has(lc(t)))
+      const tagsHeld = otherLive ? p.tagAdds : p.tagAdds.filter((t) => liveTag.has(lc(t)))
+      const tagRemoves = otherLive ? [] : [...p.tagRemoves, ...p.oldRemoves]
+      let action: PreviewLine['action'] = it.renameFrom ? 'email_change' : p.add === 'new' ? 'add' : p.add === 'restore' ? 'put_back' : 'update'
+      let held: string | undefined
+      if (p.add && signupLive) { action = 'held'; held = 'signup_flows_live' }
+      else if (look === 'unreadable') { action = 'held'; held = 'mailchimp_unreadable' }
+      else if (p.add === 'new' && there === 'archived') action = 'left_alone'
+      else if (p.add === 'new' && there !== 'not there') action = 'already_there'
+      else if (p.add === 'restore' && there !== 'archived') action = there === 'not there' ? 'add' : 'already_there'
+      preview({ email: it.email, records, action, inMailchimpNow: there, names: p.add === 'new' ? { FNAME: (it.want as any).fname, LNAME: (it.want as any).lname } : p.names, tagAdds, tagRemoves, tagsHeld, ...(held ? { held } : {}), ...(it.renameFrom ? { renameFrom: it.renameFrom } : {}) })
+    }
+    return out
+  }
 
   const hold = (it: Item, reason: string) => { for (const k of keysOfMember(it.email)) out.set(k, { held: reason }) }
   const heldNow = (it: Item) => keysOfMember(it.email).some((k) => !!out.get(k)?.held)

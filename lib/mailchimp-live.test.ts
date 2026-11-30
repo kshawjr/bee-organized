@@ -543,3 +543,54 @@ describe('where it runs, and what the screen says', () => {
     expect(readFileSync('lib/mailchimp-live.ts', 'utf8')).toMatch(/sent_at: touched\.has\(e\) \? stampIso\(\) : \(sentByEmail\.get\(e\)\?\.sent_at \?\? null\)/)
   })
 })
+
+describe('the on-demand run (app/api/mailchimp/live-run): a dry run first, Test Location only', () => {
+  it('a dry run writes NOTHING — not to Mailchimp, not to Bee Hub — and the changes stay for the real run', async () => {
+    world([lead('A', { project_type: 'Moving' }), lead('B')], { partners: [partner('P', { network_types: ['vendor'] })] })
+    mark('lead', 'A'); mark('lead', 'B'); mark('partner', 'P')
+    const mc = mailchimp({ 'b@example.com': { status: 'subscribed' } })
+    const before = JSON.stringify(T)
+    const r = await runLiveSync(mc.deps(NOW, { dryRun: true }))
+    expect(mc.writes()).toEqual([])
+    expect(JSON.stringify(T)).toBe(before)
+    expect(r.dryRun).toBe(true)
+    expect(r.journeys).toEqual({ readable: true, signupLive: [], tagLive: [], otherLive: [] })
+    const by = Object.fromEntries(r.preview!.map((l) => [l.email, l]))
+    expect(by['a@example.com']).toMatchObject({ action: 'add', inMailchimpNow: 'not there', names: { FNAME: 'P', LNAME: 'A' }, tagAdds: [B('Never'), B('Nurturing'), 'Moving'] })
+    expect(by['b@example.com']).toMatchObject({ action: 'already_there', inMailchimpNow: 'subscribed' })
+    expect(by['p@partner.com']).toMatchObject({ action: 'add', tagAdds: [NETWORK_TAG, VENDOR_TAG] })
+    // and the real run afterwards does what the dry run said
+    const real = await runLiveSync(mc.deps(NOW + MIN))
+    expect(real.added).toBe(2)
+    expect(mc.tagsOf('a@example.com')).toEqual([B('Never'), B('Nurturing'), 'Moving'].sort())
+  })
+  it('a dry run shows a live sign-up journey holding the adds, and a tag a journey starts on held', async () => {
+    world([lead('A', { project_type: 'Moving' })]); mark('lead', 'A')
+    const mc = mailchimp(); mc.s.live = ['Welcome']; mc.s.tagFlows = ['Moving']
+    const r = await runLiveSync(mc.deps(NOW, { dryRun: true }))
+    expect(r.journeys).toMatchObject({ readable: true, signupLive: ['Welcome'], tagLive: ['moving'] })
+    expect(r.preview![0]).toMatchObject({ action: 'held', held: 'signup_flows_live', tagsHeld: ['Moving'] })
+    expect(mc.writes()).toEqual([])
+  })
+  it('a dry run of a bin shows the archive; of a name change, the new name', async () => {
+    world([lead('A'), lead('C')]); mark('lead', 'A'); mark('lead', 'C')
+    const mc = mailchimp()
+    await runLiveSync(mc.deps())
+    leadRow('A').is_junk = true; leadRow('C').first_name = 'Cara'; mark('lead', 'A', NOW + MIN); mark('lead', 'C', NOW + MIN); mc.s.calls.length = 0
+    const r = await runLiveSync(mc.deps(NOW + MIN, { dryRun: true }))
+    expect(mc.writes()).toEqual([])
+    const by = Object.fromEntries(r.preview!.map((l) => [l.email, l]))
+    expect(by['a@example.com'].action).toBe('archive')
+    expect(by['c@example.com']).toMatchObject({ action: 'update', names: { FNAME: 'Cara' } })
+  })
+  it('onlyLocation: another location\'s changes are not looked at, not sent, and not taken off the list', async () => {
+    const OTHER = '11111111-2222-3333-4444-555555555555'
+    world([lead('A'), lead('Z', { location_uuid: OTHER })], { locations: [loc(), loc({ id: OTHER, location_id: 'loc_other_open' })] })
+    mark('lead', 'A'); mark('lead', 'Z')
+    const mc = mailchimp()
+    const r = await runLiveSync(mc.deps(NOW, { onlyLocation: TEST_LOC, open: () => true }))
+    expect(r.added).toBe(1)
+    expect(mc.members.has('z@example.com')).toBe(false)
+    expect(T.mailchimp_changes.map((c) => c.record_id)).toEqual(['Z'])
+  })
+})
