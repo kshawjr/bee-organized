@@ -349,7 +349,16 @@ describe('nothing outside the Files tab changed, by fingerprint', () => {
     const b = out.indexOf('        {c && (\n          <AssigneeCorner')
     expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a)
     out = out.slice(0, a) + out.slice(b)
-    return out
+    // 2026-11-29 (Kevin: the record's subtitle wraps on a phone): its note,
+    // its style and its one span, named and put back.
+    const wrapNote = out.indexOf('          {/* The subtitle WRAPS (Kevin, 2026-11-29)')
+    const wrapEnd = out.indexOf("          <p style={{ fontSize: '12px', color: T.ink.muted, marginTop: '2px', overflowWrap: 'anywhere' }}>")
+    expect(wrapNote).toBeGreaterThan(0); expect(wrapEnd).toBeGreaterThan(wrapNote)
+    out = out.slice(0, wrapNote) + out.slice(wrapEnd)
+    return undo(out, [
+      ["marginTop: '2px', overflowWrap: 'anywhere' }}>", "marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>"],
+      ["<span style={{ whiteSpace: 'nowrap' }}>client since {monthYear(c.created_at) || '—'}</span>", "client since {monthYear(c.created_at) || '—'}"],
+    ])
   }
   const undo = (src: string, steps: [string, string][]) => steps.reduce((s, [now, was]) => {
     expect(s.split(now).length - 1, `expected exactly once: ${now.slice(0, 60)}…`).toBe(1)

@@ -98,18 +98,30 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 export const withoutFilesCount = (html: string) =>
   html.replace(/(<button[^>]*aria-label="Files tab"[^>]*>Files)(<span[^>]*>[^<]*<\/span>)?/g, '$1')
 
+/** 2026-11-29 (Kevin: the record's subtitle wraps on a phone): the one
+ *  deliberate change to the client card's header, named and put back, so
+ *  the rest of the card is still held to what 57331f8 rendered. */
+export const withoutSubtitleWrap = (html: string) => {
+  const nowStyle = 'margin-top: 2px; overflow-wrap: anywhere;">'
+  if (html.split(nowStyle).length - 1 !== 1) throw new Error('subtitle style: expected exactly once')
+  const out = html.replace(nowStyle, 'margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">')
+  const span = /<span style="white-space: nowrap;">(client since [^<]*)<\/span>/g
+  if ((out.match(span) || []).length !== 1) throw new Error('subtitle span: expected exactly once')
+  return out.replace(span, '$1')
+}
+
 const tab = (host: Element, label: string) =>
   Array.from(host.querySelectorAll('button')).find(b => b.getAttribute('aria-label') === `${label} tab`) as HTMLElement
 
-async function shoot(ui: React.ReactElement) {
+async function shoot(ui: React.ReactElement, put = (h: string) => h) {
   const host = document.createElement('div'); document.body.appendChild(host)
   const root = createRoot(host)
   await act(async () => { root.render(ui) })
   await act(async () => { await Promise.resolve() })
-  const overview = withoutFilesCount(host.innerHTML)
+  const overview = put(withoutFilesCount(host.innerHTML))
   await act(async () => { tab(host, 'Timeline').click() })
   await act(async () => { await Promise.resolve() })
-  const timelineHtml = withoutFilesCount(host.innerHTML)
+  const timelineHtml = put(withoutFilesCount(host.innerHTML))
   await act(async () => root.unmount()); host.remove()
   return { overview, timeline: timelineHtml }
 }
@@ -119,7 +131,7 @@ const Profile: any = ClientProfile
 const Panel: any = EngagementPanel
 
 export async function cardFingerprints(readOnly = false) {
-  const p = await shoot(<Profile clientId="lead-9" onClose={() => {}} onSendToJobber={() => {}} readOnly={readOnly} />)
+  const p = await shoot(<Profile clientId="lead-9" onClose={() => {}} onSendToJobber={() => {}} readOnly={readOnly} />, withoutSubtitleWrap)
   const e = await shoot(<Panel engagementId="eng-1" onClose={() => {}} lookupOptions={{ sources: ['Webform'], projectTypes: ['Client'], closeLostReasons: [] }} readOnly={readOnly} />)
   return {
     profileOverview: sha(p.overview), profileTimeline: sha(p.timeline),

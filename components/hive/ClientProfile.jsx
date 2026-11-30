@@ -1111,8 +1111,12 @@ export default function ClientProfile({ clientId, people = [], currentUserId = n
             />
             {statusMeta && <StatusChip label={statusMeta.label} styleKey={statusMeta.styleKey} />}
           </p>
-          <p style={{ fontSize: '12px', color: T.ink.muted, marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {c.location_name ? `${c.location_name} · ` : ''}client since {monthYear(c.created_at) || '—'}
+          {/* The subtitle WRAPS (Kevin, 2026-11-29): since the Mailchimp icon
+              took header room it was cut to "client since …" on a phone.
+              Breaks fall between the pieces; "client since Mon YYYY" never
+              splits, and only a location too long for a line breaks inside. */}
+          <p style={{ fontSize: '12px', color: T.ink.muted, marginTop: '2px', overflowWrap: 'anywhere' }}>
+            {c.location_name ? `${c.location_name} · ` : ''}<span style={{ whiteSpace: 'nowrap' }}>client since {monthYear(c.created_at) || '—'}</span>
             {jobberHref && (
               <>
                 {' · '}
