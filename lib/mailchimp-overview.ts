@@ -87,11 +87,18 @@ export async function loadOverview(locationUuid: string, deps: Deps = {}): Promi
   const reviewed = !!d?.mailchimp_review_done_at
   const synced = !!d?.mailchimp_first_sync_at
 
-  // "Last synced": the newest write-back on a person at this location. Every
-  // run stamps each person it added or found already there.
+  // "Last synced": the last time something was REALLY sent to Mailchimp here
+  // (Kevin, 2026-11-29) — the newest of a person's own stamp (the set-up's
+  // first send, the icon's put-back) and the live sync's record of a real send
+  // (mailchimp_sent.sent_at, which moves only when something was sent). A
+  // contact found already there, or a check that changed nothing, moves neither.
   const last = await db.from('leads').select('mailchimp_synced_at').eq('location_uuid', locationUuid)
     .not('mailchimp_synced_at', 'is', null).order('mailchimp_synced_at', { ascending: false }).limit(1)
-  const lastSyncedAt: string | null = last?.error ? null : ((last?.data || [])[0]?.mailchimp_synced_at ?? null)
+  const liveLast = await db.from('mailchimp_sent').select('sent_at').eq('location_id', locationUuid)
+    .not('sent_at', 'is', null).order('sent_at', { ascending: false }).limit(1)
+  const stamps = [last?.error ? null : (last?.data || [])[0]?.mailchimp_synced_at, liveLast?.error ? null : (liveLast?.data || [])[0]?.sent_at]
+    .filter((t): t is string => typeof t === 'string' && !!t)
+  const lastSyncedAt: string | null = stamps.length ? stamps.sort().reverse()[0] : null
 
   // The audience's size, one GET. Anything wrong → null ("—" on screen).
   let audienceCount: number | null = null

@@ -73,10 +73,10 @@ describe('state: never synced / syncing / on hold', () => {
 })
 
 // ═══ 2. the overview: read only ═══════════════════════════════════════════
-function overviewDb(o: { location?: any; leads?: any[]; datesBroken?: boolean } = {}) {
+function overviewDb(o: { location?: any; leads?: any[]; sent?: any[]; datesBroken?: boolean } = {}) {
   const writes: any[] = []
   const location = { id: LOC, location_id: 'loc_t', mailchimp_connected: true, mailchimp_access_token: TOKEN, mailchimp_server_prefix: 'us8', mailchimp_list_id: 'list1', mailchimp_sync_live: true, mailchimp_review_done_at: null, mailchimp_first_sync_at: null, ...(o.location || {}) }
-  const tables: Record<string, any[]> = { locations: [location], leads: o.leads || [] }
+  const tables: Record<string, any[]> = { locations: [location], leads: o.leads || [], mailchimp_sent: o.sent || [] }
   const from = (table: string) => {
     const f: Array<(r: any) => boolean> = []
     let lim = Infinity, cols = '', patch: any = null
@@ -84,7 +84,7 @@ function overviewDb(o: { location?: any; leads?: any[]; datesBroken?: boolean } 
       if (table === 'locations' && o.datesBroken && /mailchimp_review_done_at/.test(cols)) return { data: null, error: { code: '42703', message: 'column locations.mailchimp_review_done_at does not exist' } }
       let rows = (tables[table] || []).filter((r) => f.every((fn) => fn(r)))
       if (patch) { writes.push({ table, patch }); for (const r of rows) Object.assign(r, patch) }
-      rows = rows.slice().sort((a, b) => String(b.mailchimp_synced_at).localeCompare(String(a.mailchimp_synced_at))).slice(0, lim)
+      rows = rows.slice().sort((a, b) => String(b.mailchimp_synced_at ?? b.sent_at).localeCompare(String(a.mailchimp_synced_at ?? a.sent_at))).slice(0, lim)
       return { data: rows, error: null }
     }
     const q: any = {
@@ -164,6 +164,16 @@ describe('GET overview', () => {
     if (done.ok) expect(done.overview.synced).toBe(true)
     const never = await loadOverview(LOC, { ...base, db: overviewDb().db })
     if (never.ok) expect([never.overview.synced, never.overview.lastSyncedAt]).toEqual([false, null])
+  })
+
+  it('"Last synced" is the last REAL send (Kevin, 2026-11-29): the newest of a person\'s stamp and the live sync\'s sends; a contact only recorded, never sent to, does not count', async () => {
+    const base = { fetchImpl: mc().fetchImpl as any, readFlowsImpl: async () => flowsAnswer() }
+    const leads = [{ location_uuid: LOC, mailchimp_synced_at: '2026-11-25T10:00:00Z' }]
+    const newer = await loadOverview(LOC, { ...base, db: overviewDb({ leads, sent: [{ location_id: LOC, sent_at: '2026-11-29T12:20:00Z' }, { location_id: LOC, sent_at: null }, { location_id: 'elsewhere', sent_at: '2026-11-30T00:00:00Z' }] }).db })
+    if (!newer.ok) throw new Error('expected ok')
+    expect(newer.overview.lastSyncedAt).toBe('2026-11-29T12:20:00Z')
+    const onlyRecorded = await loadOverview(LOC, { ...base, db: overviewDb({ leads, sent: [{ location_id: LOC, sent_at: null }] }).db })
+    if (onlyRecorded.ok) expect(onlyRecorded.overview.lastSyncedAt).toBe('2026-11-25T10:00:00Z')
   })
 
   it('reviewed = the review date is set — a saved tick alone does not tick step 1', async () => {

@@ -14,7 +14,7 @@
     { "path": "/api/cron/auto-close", "schedule": "0 7 * * *" },
     { "path": "/api/cron/job-channels", "schedule": "*/15 * * * *" },
     { "path": "/api/cron/mailchimp-sweep", "schedule": "15 * * * *" },
-    { "path": "/api/cron/mailchimp-adds", "schedule": "45 * * * *" }
+    { "path": "/api/cron/mailchimp-live", "schedule": "5,20,35,50 * * * *" }
   ],
   "functions": {
     "app/api/import/jobber-clients/route.ts": {

@@ -39,7 +39,7 @@ const LOC = 'a8fe17f6-fd16-4ed3-8730-550a65d69ad6'
 describe('the rules copy is the real one, and every rule in it can be read', () => {
   it('reads every rule — none is skipped in silence', () => {
     expect(unreadableRules()).toEqual([])
-    expect(RULED_TABLES().sort()).toEqual(['lead_notes', 'lead_tags', 'leads', 'locations', 'mailchimp_import_choices', 'mailchimp_refusals', 'mailchimp_review_choices', 'marketing_unsubscribes', 'sync_log'])
+    expect(RULED_TABLES().sort()).toEqual(['lead_notes', 'lead_tags', 'leads', 'locations', 'mailchimp_changes', 'mailchimp_import_choices', 'mailchimp_refusals', 'mailchimp_review_choices', 'mailchimp_sent', 'marketing_unsubscribes', 'sync_log'])
   })
 
   it('holds sync_log as it really is: only Jobber-era words', () => {
@@ -117,6 +117,9 @@ const RUN_TIME: Record<string, string> = {
   'lib/mailchimp-pull.ts lead_tags upsert': 'lib/mailchimp-pull.test.ts runs a tagged import through enforceRealRules',
   // 2026-11-28: the Mailchimp icon — grey (the choice, how it was pressed) and light (the whole choice cleared).
   'lib/mailchimp-icon.ts leads update': 'lib/nurturing-mailchimp-live.test.ts runs greyIcon (closed_lost, nurturing_add, icon) and lightIcon through enforceRealRules',
+  // 2026-11-29: the one live sync — its waiting marks and write-backs, and its record of what was sent.
+  'lib/mailchimp-live.ts leads update': 'lib/mailchimp-live.test.ts runs every run through enforceRealRules',
+  'lib/mailchimp-live.ts mailchimp_sent upsert': 'lib/mailchimp-live.test.ts runs every run through enforceRealRules',
 }
 
 describe('every Mailchimp write in the source names real columns and values the rules accept', () => {

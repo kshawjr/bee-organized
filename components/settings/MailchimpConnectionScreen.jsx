@@ -661,6 +661,8 @@ export default function MailchimpConnectionScreen({ locationId, accountName, lis
                   </div>
                 ))}
               </div>
+              {/* Kevin, 2026-11-29: the one live sync (lib/mailchimp-live.ts). */}
+              <p data-testid="mc-live-promise" style={muted}>Changes reach Mailchimp within 15 minutes.</p>
               <div data-mcc-actions>
                 <Btn variant="primary" data-testid="mc-sync-now" disabled={!allowed || syncing} onClick={() => sync(null)} icon={<Refresh />}>{syncing ? 'Syncing…' : 'Sync now'}</Btn>
                 <Btn variant="outline" data-testid="mc-open-review" onClick={onReview}>Review who goes to Mailchimp</Btn>

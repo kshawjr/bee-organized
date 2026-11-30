@@ -315,6 +315,9 @@ describe('Network is still closed, and nothing live reads the new columns', () =
       }
     }
     for (const dir of ['app', 'components', 'lib']) walk(dir)
-    expect(found).toEqual([])
+    // 2026-11-29 (Kevin: partners go to Mailchimp through the one live sync,
+    // tagged "Bee Hub: Partner" / "Bee Hub: Vendor" from network_types). It
+    // reads network_types only to pick those two tags; no screen shows it.
+    expect(found.sort()).toEqual(['lib/mailchimp-live.test.ts', 'lib/mailchimp-live.ts'])
   })
 })

@@ -274,6 +274,25 @@ export const PENDING_COLUMNS: Record<string, string> = {}
 // (mailchimp_refusals.sql was run by Kevin 2026-11-26 12:33; its real rules
 // are in lib/db-rules.snapshot.json now and matched this copy word for word.)
 export const PENDING_TABLES: Record<string, { migration: string; columns: string[]; required: string[]; checks: Rule[] }> = {
+  // 2026-11-29: the one live Mailchimp sync (lib/mailchimp-live.ts). Rules read
+  // back from a scratch run of the migration. Remove once it is run and the
+  // snapshots are refreshed.
+  mailchimp_changes: {
+    migration: 'migrations/mailchimp_live_sync.sql',
+    columns: ['kind', 'record_id', 'changed_at', 'next_try_at', 'held_since', 'held_reason', 'tries'],
+    required: ['kind', 'record_id'],
+    checks: [
+      { name: 'mailchimp_changes_kind_check', def: "CHECK ((kind = ANY (ARRAY['lead'::text, 'partner'::text])))" },
+    ],
+  },
+  mailchimp_sent: {
+    migration: 'migrations/mailchimp_live_sync.sql',
+    columns: ['location_id', 'list_id', 'email_key', 'records', 'fname', 'lname', 'status', 'tags', 'sent_at'],
+    required: ['location_id', 'list_id', 'email_key', 'status'],
+    checks: [
+      { name: 'mailchimp_sent_status_check', def: "CHECK ((status = ANY (ARRAY['subscribed'::text, 'unsubscribed'::text, 'archived'::text, 'absent'::text])))" },
+    ],
+  },
   // 2026-11-26, FL-75 slice 7: the owner's ticks on "Who comes in from
   // Mailchimp". Rules copied from the migration as Postgres prints them
   // (read back from a scratch run). Remove once it is run and snapshots refreshed.

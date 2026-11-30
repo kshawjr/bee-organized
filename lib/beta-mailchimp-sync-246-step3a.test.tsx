@@ -246,9 +246,13 @@ describe('manual trigger only, one guard, no second push path', () => {
     // 2026-11-28 (Kevin: Mailchimp is anyone past the Inbox, only where the
     // set-up is finished): the hourly adds and retry — through the
     // one-person add only (next test), never the batch sync.
-    expect(paths.filter((p) => /mailchimp/i.test(p))).toEqual(['/api/cron/mailchimp-sweep', '/api/cron/mailchimp-adds'])
-    const adds = readFileSync(join(process.cwd(), 'app/api/cron/mailchimp-adds/route.ts'), 'utf8')
-    expect(adds).not.toMatch(/mailchimp-sync|\/api\/mailchimp\/sync|method:\s*'POST'/)
+    // 2026-11-29 (Kevin): the hourly adds are replaced by the one live sync,
+    // every 15 minutes. It never calls the batch sync route; it borrows the
+    // engine's helpers (next test) and holds every lock itself.
+    expect(paths.filter((p) => /mailchimp/i.test(p))).toEqual(['/api/cron/mailchimp-sweep', '/api/cron/mailchimp-live'])
+    const live = readFileSync(join(process.cwd(), 'app/api/cron/mailchimp-live/route.ts'), 'utf8')
+    expect(live).not.toMatch(/mailchimp-sync|\/api\/mailchimp\/sync|method:\s*'POST'/)
+    expect(readFileSync(join(process.cwd(), 'lib/mailchimp-live.ts'), 'utf8')).not.toMatch(/syncWebsiteLeadsToMailchimp|\/api\/mailchimp\/sync/)
     expect(paths.some((p) => /\/api\/mailchimp\/sync/.test(p))).toBe(false)
     const sweep = readFileSync(join(process.cwd(), 'app/api/cron/mailchimp-sweep/route.ts'), 'utf8')
     expect(sweep).not.toMatch(/mailchimp-sync|\/api\/mailchimp\/sync|method:\s*'POST'/)
@@ -269,11 +273,14 @@ describe('manual trigger only, one guard, no second push path', () => {
     // and the Mailchimp icon's "put them back" (lib/mailchimp-icon.ts).
     // 2026-11-28 (Kevin): and the hourly tag refresh, which reads only the
     // wanted status tags from here (liveStatusTags) and writes tags itself.
-    expect(hits.sort()).toEqual(['app/api/mailchimp/sync/route.ts', 'lib/mailchimp-icon.ts', 'lib/mailchimp-sync.ts', 'lib/mailchimp-tag-refresh.ts', 'lib/mailchimp-waiting.ts'].sort())
+    // 2026-11-29 (Kevin: one live sync): the hourly adds and the tag refresh
+    // are gone. The live sync (lib/mailchimp-live.ts) borrows the engine's
+    // send helpers and live status read — never the batch itself.
+    expect(hits.sort()).toEqual(['app/api/mailchimp/sync/route.ts', 'lib/mailchimp-icon.ts', 'lib/mailchimp-live.ts', 'lib/mailchimp-sync.ts', 'lib/mailchimp-waiting.ts'].sort())
     const named = (f: string) => readFileSync(join(process.cwd(), f), 'utf8').match(/import\s*\{([^}]*)\}\s*from\s*'\.\/mailchimp-sync'/)![1].split(',').map((x) => x.trim()).sort()
-    expect(named('lib/mailchimp-waiting.ts')).toEqual(['ADD_ONE_WORDS', 'addOneLeadToMailchimp', 'liveClientStatuses', 'type AddOneOutcome', 'type AddOneResult'])
+    expect(named('lib/mailchimp-waiting.ts')).toEqual(['ADD_ONE_WORDS', 'type AddOneOutcome', 'type AddOneResult'])
     expect(named('lib/mailchimp-icon.ts')).toEqual(['addOneLeadToMailchimp', 'type AddOneResult'])
-    expect(named('lib/mailchimp-tag-refresh.ts')).toEqual(['liveStatusTags'])
+    expect(named('lib/mailchimp-live.ts')).toEqual(['BATCH_SIZE', 'SegmentCache', 'loadRowsAndTagsWithStatus', 'mcGetStatus', 'mcWrite', 'readArchivedKeys'])
   })
 })
 

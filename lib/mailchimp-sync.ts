@@ -3,9 +3,10 @@
 // The ONE place Bee Hub adds people to a location's Mailchimp audience.
 // The batch (syncWebsiteLeadsToMailchimp) is called only by POST
 // /api/mailchimp/sync (the "Sync now" button). One person at a time
-// (addOneLeadToMailchimp, at the bottom) is called only by the hourly adds
-// for people past the Inbox (lib/mailchimp-waiting.ts) and by the Mailchimp
-// icon's "put them back" (lib/mailchimp-icon.ts) — Kevin, 2026-11-28.
+// (addOneLeadToMailchimp, at the bottom) is called only by the Mailchimp
+// icon's "put them back" (lib/mailchimp-icon.ts) — Kevin, 2026-11-28. Everyone
+// else reaches Mailchimp through the live sync (lib/mailchimp-live.ts), which
+// borrows this file's helpers (Kevin, 2026-11-29: the hourly adds are gone).
 //
 // FL-75 SLICE 6 (2026-11-25) rebuilt this. It used to push "website leads",
 // one PUT at a time. It now sends the people the owner ticked on "Who goes to
@@ -481,7 +482,8 @@ export async function syncWebsiteLeadsToMailchimp(
     } else {
       await writeLeads(db, idsFor(added), { mailchimp_synced_at: stamp, mailchimp_status: 'subscribed', mailchimp_sync_error: null, updated_at: stamp })
     }
-    await writeLeads(db, idsFor(already), { mailchimp_synced_at: stamp, mailchimp_status: 'already_in_mailchimp', mailchimp_sync_error: null, updated_at: stamp })
+    // Already there: nothing was sent, so "Last synced" does not move (Kevin, 2026-11-29).
+    await writeLeads(db, idsFor(already), { mailchimp_status: 'already_in_mailchimp', mailchimp_sync_error: null, updated_at: stamp })
     for (const [k, msg] of Array.from(saidNoHere.entries())) {
       const email = chunk.find((p) => p.k === k)?.e || k
       if (await recordSaidNo(locationUuid, listId, email, msg, { db })) {
@@ -532,7 +534,7 @@ export async function syncWebsiteLeadsToMailchimp(
 }
 
 // ── Mailchimp writes, with retries ────────────────────────────
-async function mcWrite(doFetch: any, sleep: (ms: number) => Promise<void>, token: string, method: 'POST', url: string, body: unknown):
+export async function mcWrite(doFetch: any, sleep: (ms: number) => Promise<void>, token: string, method: 'POST', url: string, body: unknown):
   Promise<{ ok: true; body: any; attempts: number } | { ok: false; detail: string }> {
   for (let attempt = 0; ; attempt++) {
     let res: any
@@ -555,7 +557,7 @@ async function mcWrite(doFetch: any, sleep: (ms: number) => Promise<void>, token
   }
 }
 
-async function mcGet(doFetch: any, sleep: (ms: number) => Promise<void>, token: string, url: string): Promise<{ ok: true; body: any } | { ok: false }> {
+export async function mcGet(doFetch: any, sleep: (ms: number) => Promise<void>, token: string, url: string): Promise<{ ok: true; body: any } | { ok: false }> {
   for (let attempt = 0; ; attempt++) {
     let res: any
     try { res = await doFetch(url, { method: 'GET', headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }) }
@@ -570,7 +572,7 @@ async function mcGet(doFetch: any, sleep: (ms: number) => Promise<void>, token: 
 }
 
 // Mailchimp's archived contacts, by address. GET only; a failed read fails.
-async function readArchivedKeys(a: { base: string; listId: string; token: string; doFetch: any; sleep: (ms: number) => Promise<void> }):
+export async function readArchivedKeys(a: { base: string; listId: string; token: string; doFetch: any; sleep: (ms: number) => Promise<void> }):
   Promise<{ ok: true; keys: Set<string> } | { ok: false }> {
   const keys = new Set<string>()
   for (let offset = 0; ; offset += 1000) {
@@ -586,20 +588,23 @@ async function readArchivedKeys(a: { base: string; listId: string; token: string
 
 // Tags are static segments. Read once, created when missing, members added
 // 500 at a time. Adding a tag never changes anyone's status.
-class SegmentCache {
+export class SegmentCache {
   private ids: Map<string, string> | null = null
+  private exact: Map<string, string> | null = null
   constructor(private a: { base: string; listId: string; token: string; doFetch: any; sleep: (ms: number) => Promise<void> }) {}
   private async load(): Promise<boolean> {
     if (this.ids) return true
     const ids = new Map<string, string>()
+    const exact = new Map<string, string>()
     for (let offset = 0; ; offset += 1000) {
       const r = await mcGet(this.a.doFetch, this.a.sleep, this.a.token, `${this.a.base}lists/${encodeURIComponent(this.a.listId)}/segments?type=static&count=1000&offset=${offset}&fields=total_items,segments.id,segments.name`)
       if (!r.ok) return false
       const rows = Array.isArray(r.body?.segments) ? r.body.segments : []
-      for (const s of rows) ids.set(String(s.name || '').trim().toLowerCase(), String(s.id))
+      for (const s of rows) { ids.set(String(s.name || '').trim().toLowerCase(), String(s.id)); exact.set(String(s.name || ''), String(s.id)) }
       if (!rows.length || offset + rows.length >= Number(r.body?.total_items || 0)) break
     }
     this.ids = ids
+    this.exact = exact
     return true
   }
   async addMembers(name: string, emails: string[]): Promise<{ ok: true } | { ok: false; detail: string }> {
@@ -617,9 +622,22 @@ class SegmentCache {
     }
     return { ok: true }
   }
+  /** The live sync (lib/mailchimp-live.ts): take a tag off, 500 at a time. A
+   *  tag Mailchimp has never had is on nobody, so there is nothing to do.
+   *  exactCase: only a tag spelled exactly so (the old single-status tags). */
+  async removeMembers(name: string, emails: string[], exactCase = false): Promise<{ ok: true } | { ok: false; detail: string }> {
+    if (!(await this.load())) return { ok: false, detail: 'tags could not be read' }
+    const id = exactCase ? this.exact!.get(name) : this.ids!.get(name.trim().toLowerCase())
+    if (!id) return { ok: true }
+    for (let i = 0; i < emails.length; i += BATCH_SIZE) {
+      const r = await mcWrite(this.a.doFetch, this.a.sleep, this.a.token, 'POST', `${this.a.base}lists/${encodeURIComponent(this.a.listId)}/segments/${encodeURIComponent(id)}`, { members_to_remove: emails.slice(i, i + BATCH_SIZE) })
+      if (!r.ok) return { ok: false, detail: r.detail }
+    }
+    return { ok: true }
+  }
 }
 
-async function writeLeads(db: any, ids: string[], patch: Record<string, unknown>) {
+export async function writeLeads(db: any, ids: string[], patch: Record<string, unknown>) {
   for (let i = 0; i < ids.length; i += 200) {
     const { error } = await db.from('leads').update(patch).in('id', ids.slice(i, i + 200))
     if (error) throw new Error(`lead write-back failed: ${error.message}`)
@@ -644,8 +662,8 @@ export async function liveClientStatuses(db: any, ids: string[], nowMs: number):
   return (await loadRowsAndTagsWithStatus(db, ids, nowMs)).statusById
 }
 // The same, plus each record's live client status (the one-person add reads
-// it to refuse anyone who is still a request).
-async function loadRowsAndTagsWithStatus(db: any, ids: string[], nowMs: number): Promise<{ rowsById: Record<string, any>; tagsById: Record<string, string[]>; statusById: Record<string, string>; statusTagsById: Record<string, { buyer: string; stage: string | null; own: string[] }> }> {
+// it to refuse anyone who is still a request). The live sync reads it too.
+export async function loadRowsAndTagsWithStatus(db: any, ids: string[], nowMs: number): Promise<{ rowsById: Record<string, any>; tagsById: Record<string, string[]>; statusById: Record<string, string>; statusTagsById: Record<string, { buyer: string; stage: string | null; own: string[] }> }> {
   const rowsById: Record<string, any> = {}
   const tagsById: Record<string, string[]> = {}
   const statusById: Record<string, string> = {}
@@ -844,7 +862,8 @@ export async function addOneLeadToMailchimp(leadId: string, deps: Deps = {}): Pr
     // Only someone Bee Hub archived itself, and who is still archived, is put back.
     const restore = typeof look === 'object' && look.status === 'archived' && BEE_HUB_ARCHIVED.has(String(lead.mailchimp_status || ''))
     if (look !== 'absent' && !restore) {
-      await writeLeads(db, [leadId], { mailchimp_synced_at: stamp(), mailchimp_status: 'already_in_mailchimp', mailchimp_sync_error: null, updated_at: stamp() })
+      // Nothing sent: "Last synced" does not move (Kevin, 2026-11-29).
+      await writeLeads(db, [leadId], { mailchimp_status: 'already_in_mailchimp', mailchimp_sync_error: null, updated_at: stamp() })
       return out('already_there')
     }
 
@@ -895,7 +914,8 @@ export async function addOneLeadToMailchimp(leadId: string, deps: Deps = {}): Pr
     const err = (res.body?.errors || []).find((e: any) => emailKey(e?.email_address) === k)
     if (!added) {
       if (err?.error_code === 'ERROR_CONTACT_EXISTS') {
-        await writeLeads(db, [leadId], { mailchimp_synced_at: stamp(), mailchimp_status: 'already_in_mailchimp', mailchimp_sync_error: null, updated_at: stamp() })
+        // Only a retried send that really added them moves "Last synced".
+        await writeLeads(db, [leadId], { ...(res.attempts > 1 ? { mailchimp_synced_at: stamp() } : {}), mailchimp_status: 'already_in_mailchimp', mailchimp_sync_error: null, updated_at: stamp() })
         return out(res.attempts > 1 ? 'added' : 'already_there')
       }
       const text = clean(err?.error || err?.error_code || 'refused')
@@ -934,7 +954,7 @@ export async function addOneLeadToMailchimp(leadId: string, deps: Deps = {}): Pr
 }
 
 // GET one member: 200 → their status; 404 → not there; anything else → unreadable.
-async function mcGetStatus(doFetch: any, sleep: (ms: number) => Promise<void>, token: string, url: string): Promise<{ status: string } | 'absent' | 'unreadable'> {
+export async function mcGetStatus(doFetch: any, sleep: (ms: number) => Promise<void>, token: string, url: string): Promise<{ status: string } | 'absent' | 'unreadable'> {
   for (let attempt = 0; ; attempt++) {
     let res: any
     try { res = await doFetch(url, { method: 'GET', headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }) }
