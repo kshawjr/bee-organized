@@ -29,6 +29,13 @@ const locationRows: Record<string, any> = {
 const LOC_A = 'aaaaaaaa-1111-4222-8333-444455556666'
 const LOC_B = 'bbbbbbbb-2222-4222-8333-444455556666'
 
+// The roll-out check (lib/mailchimp-oauth-guard.ts, 2026-11-29) shuts every
+// location not on the open list. This file pins WHICH location a caller gets,
+// not roll-out, so its two made-up locations are treated as open here. The
+// roll-out refusal itself is pinned in lib/mailchimp-coming-soon-server.test.ts.
+vi.mock('@/lib/mailchimp-rollout', () => ({ mailchimpOpenFor: (id: unknown) => id === LOC_A || id === LOC_B }))
+vi.mock('../lib/mailchimp-rollout', () => ({ mailchimpOpenFor: (id: unknown) => id === LOC_A || id === LOC_B }))
+
 vi.mock('@/lib/supabase-service', () => ({
   supabaseService: {
     from: () => ({

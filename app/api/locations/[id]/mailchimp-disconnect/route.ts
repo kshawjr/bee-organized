@@ -38,7 +38,7 @@ export async function POST(
   // The [id] in the path is a REQUEST, handled exactly like the connect route's
   // ?location_id=: honored for super_admin, ignored for admin/owner in favour
   // of their own location.
-  const target = await resolveMailchimpTarget(supabase, user.id, params.id)
+  const target = await resolveMailchimpTarget(supabase, user.id, params.id, { evenComingSoon: true })
   if (!target.ok) {
     const fail = targetFailureResponse(target.reason)
     return NextResponse.json({ error: fail.error }, { status: fail.status })
