@@ -58,7 +58,7 @@ const READERS_ON_MAIN: [string, string][] = [
   ['lib/beta-intake-dedup.test.ts', '2be27d9c8dcbf45f'],
   ['lib/beta-intake-observability.test.ts', 'bdd7b10d6494080f'],
   ['lib/beta-lead-transfer-endpoint.test.ts', '6d69eebbe8f2e9ca'],
-  ['lib/beta-location-close.test.ts', 'bd511e9eb740fac5'],
+  ['lib/beta-location-close.test.ts', '2491f2bba01ac31d'], // was bd511e9eb740fac5 until FL-282 (2026-12-08): rewritten for the three-step close; its fake database seeds drip rows to prove Finish closing and the review move stop them.
   ['lib/beta-ops-alerts-silent-sends.test.ts', '2366a7238fd5eadf'],
   ['lib/beta-returning-drip-intake.test.ts', '23177f350c6ffe72'],
   ['lib/beta-returning-drip-lifecycle.test.ts', '5792bdc0cfcf1cf9'],
@@ -82,7 +82,8 @@ const READERS_ON_MAIN: [string, string][] = [
   ['lib/enquiry-resubmission.ts', '0d8017c3ef522e4b'],
   ['lib/failure-alerts.ts', 'e81fbbafa22adf2d'],
   ['lib/lead-transfer.ts', '264c798d55204ee4'],
-  ['lib/location-close.ts', 'a612ca11e4ba29e7'],
+  ['lib/location-close.ts', 'ccb3b1cac7e673f6'], // was a612ca11e4ba29e7 until FL-282 (2026-12-08): closing is three steps and nobody moves to Other; its drip stop (stopped_reason 'location_closed', every live row of every lead still there) is the same statement as before.
+  ['lib/location-close-batch-deps.ts', 'b03128733118405e'], // NEW in FL-282 (2026-12-08): the review's move restarts the receiving location's drip with the same start, verify and same-sequence restart lib/lead-transfer.ts does (that code is inline there, not exported).
   ['lib/rate-guard.test.ts', '38cd6964ab4317b5'], // was b158e7e3a54fed88 until FL-75 slice 2 (2026-11-23): one line — the fake database answers the shared no-marketing list question "clear" (rpc returns false), so these sends run exactly as before; nothing else in the file changed.
   ['lib/reply-to-drips.test.ts', '49d65def5eb79cd1'], // was d7c96a52171ee9c3 until FL-75 slice 2 (2026-11-23): one line — the fake database answers the shared no-marketing list question "clear" (rpc returns false), so these sends run exactly as before; nothing else in the file changed.
   ['lib/resend-webhook-drip-stop.test.ts', 'b57ffd8b7bdee762'],

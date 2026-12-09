@@ -1,23 +1,24 @@
 // app/api/admin/locations/[id]/close/route.ts
 //
-// POST /api/admin/locations/:id/close — super_admin only.
+// POST /api/admin/locations/:id/close — super_admin only. The three steps of
+// closing a location (lib/location-close):
 //
-// Body: { mode?: 'dry_run' | 'close', confirm_name?: string }
+//   { mode: 'start_review' }                       Close location: records the
+//                                                  review's start, nothing else
+//   { mode: 'stop_review' }                        undo that, before finishing
+//   { mode: 'finish', confirm_name: '<name>' }     Finish closing
+//   anything else (no body, a typo, 'close')       the dry run of Finish
+//                                                  closing: reads, writes nothing
 //
-// A DRY RUN UNLESS ASKED OTHERWISE. Anything but mode === 'close' — no body,
-// a typo, 'Close' — reads and counts and writes nothing. A real close also
-// needs confirm_name to be the location's name. The whole close lives in
-// lib/location-close (what it touches, in what order, and why); this route
-// only proves who is asking.
+// The steps live in lib/location-close; this route only proves who is asking.
 
 import { NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
-import { closeLocation } from '@/lib/location-close'
+import { finishLocationClose, startLocationReview, stopLocationReview } from '@/lib/location-close'
 import { liveCloseDeps } from '@/lib/location-close-deps'
 
 export const runtime = 'nodejs'
-// A big location moves tens of thousands of rows across fourteen tables.
 export const maxDuration = 300
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -34,16 +35,20 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
   let body: any = {}
   try { body = await req.json() } catch { body = {} }
+  const actor = { hubUserId: caller.id, role: caller.role }
 
   try {
-    const out = await closeLocation(
+    if (body?.mode === 'start_review') {
+      const out = await startLocationReview(supabaseService, { locationId: id, actor })
+      return NextResponse.json(out.body, { status: out.status })
+    }
+    if (body?.mode === 'stop_review') {
+      const out = await stopLocationReview(supabaseService, { locationId: id, actor })
+      return NextResponse.json(out.body, { status: out.status })
+    }
+    const out = await finishLocationClose(
       supabaseService,
-      {
-        locationId: id,
-        actor: { hubUserId: caller.id, role: caller.role },
-        confirmName: body?.confirm_name,
-        dryRun: body?.mode !== 'close',
-      },
+      { locationId: id, actor, confirmName: body?.confirm_name, dryRun: body?.mode !== 'finish' },
       liveCloseDeps,
     )
     return NextResponse.json(out.body, { status: out.status })
