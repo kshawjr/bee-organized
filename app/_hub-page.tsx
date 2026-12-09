@@ -1033,8 +1033,12 @@ export default async function HubPage({
       // past launch. Corp-sponsored locations stay subscription_status=
       // 'deferred' through their sponsorship window (March 2027) and must
       // still register as 'active' once lifecycle_status flips.
+      // 'closed' (FL-282, set only by Finish closing) wins over everything:
+      // it used to fall through to 'active', so a closed location (Reno,
+      // since 30 Oct 2026) read as Active in the admin sheet and lists.
       const crmStatus =
-        lifecycle === 'onboarding'            ? 'onboarding'
+        lifecycle === 'closed'                ? 'closed'
+        : lifecycle === 'onboarding'          ? 'onboarding'
         : subStatus === 'past_due'            ? 'pastdue'
         : lifecycle === 'paused'              ? 'inactive'
         : subStatus === 'inactive'            ? 'inactive'

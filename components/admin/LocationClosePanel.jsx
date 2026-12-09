@@ -178,7 +178,7 @@ function ReviewList({ base, data, reload, locName }) {
   )
 }
 
-export default function LocationClosePanel({ locationId, role }) {
+export default function LocationClosePanel({ locationId, role, onLifecycleChange }) {
   const [data, setData] = useState(null)
   const [plan, setPlan] = useState(null)
   const [reopenPlan, setReopenPlan] = useState(null)
@@ -224,6 +224,7 @@ export default function LocationClosePanel({ locationId, role }) {
       setMessage(`${name} is closed. ${n(b.done.zips_released)} zips released, ${n(b.done.users_disabled)} people switched off. Nobody was moved.` +
         (b.warnings?.length ? ` Needs a look: ${b.warnings.join('; ')}` : ''))
       setPlan(null)
+      onLifecycleChange && onLifecycleChange('closed')
       await reload()
     } else if (b.plan) setPlan(b.plan)
   })
@@ -231,6 +232,7 @@ export default function LocationClosePanel({ locationId, role }) {
   const reopen = () => run(`${base}/reopen`, { mode: 'reopen', confirm_name: typed }, async (b) => {
     if (b.mode === 'reopen' && typeof b.users_reenabled === 'number') {
       setMessage(`Reopened. ${n(b.users_reenabled)} people switched back on. Zips, Jobber, Slack, Mailchimp and billing are not restored.`)
+      onLifecycleChange && onLifecycleChange(reopenPlan?.restore_status || 'active')
       setReopenPlan(null)
       await reload()
     }
