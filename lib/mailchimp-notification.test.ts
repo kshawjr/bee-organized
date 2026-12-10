@@ -88,7 +88,7 @@ describe('it runs when the owner chooses their audience, and every 15 minutes', 
     const q = (t: string) => { const f: any[] = []; const o: any = { select: () => o, eq: (c: string, v: any) => { f.push((r: any) => r[c] === v); return o }, lte: () => o, order: () => o, limit: () => o, maybeSingle: () => Promise.resolve({ data: (T[t] || []).find((r) => f.every((g) => g(r))) ?? null, error: null }), then: (ok: any) => Promise.resolve({ data: (T[t] || []).filter((r) => f.every((g) => g(r))), error: null }).then(ok) }; return o }
     const mc = mailchimp([])
     const fetchImpl = async (url: string, init: any) => url.includes('/webhooks') ? mc.fetchImpl(url, init) : { status: 200, text: async () => JSON.stringify({ members: [], total_items: 0 }) }
-    const r = await runLiveSync({ db: { from: q, rpc: async () => ({ data: null, error: null }) }, fetchImpl: fetchImpl as any, sleep: async () => {}, saidNoLocations: [LOC], open: () => true })
+    const r = await runLiveSync({ db: { from: q, rpc: async () => ({ data: null, error: null }) }, fetchImpl: fetchImpl as any, sleep: async () => {}, saidNoLocations: [LOC], open: () => true, historyStateImpl: async () => 'done' })
     expect(r.notifications![LOC]).toEqual({ ok: true, did: 'created' })
     expect(mc.writes()[0].body.events).toMatchObject({ subscribe: true, unsubscribe: true, cleaned: true })
   })

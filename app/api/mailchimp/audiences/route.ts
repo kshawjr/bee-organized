@@ -28,8 +28,11 @@ import { listAudiences } from '@/lib/mailchimp'
 import { resolveMailchimpTarget, targetFailureResponse } from '@/lib/mailchimp-oauth-guard'
 import { saveAudience } from '@/lib/mailchimp-connection-write'
 import { ensureNotification } from '@/lib/mailchimp-notification'
+import { readSaidNoHistory, HISTORY_ROUTE_BUDGET_MS } from '@/lib/mailchimp-said-no'
 
 export const runtime = 'nodejs'
+// The full read of old unsubscribes runs here (40 s of it at most).
+export const maxDuration = 60
 
 type Gate =
   | { ok: true; locationUuid: string; token: string; dc: string }
@@ -137,10 +140,17 @@ export async function POST(request: NextRequest) {
   const notification = await ensureNotification({ id: g.locationUuid, listId: chosen.id, token: g.token, prefix: g.dc })
   if (!notification.ok) console.error('[mailchimp-audiences] notification not set up:', notification.reason, notification.detail || '')
 
+  // Every old unsubscribe and bounce in this audience, read once now
+  // (lib/mailchimp-said-no.ts). If it does not finish in time, the 15-minute
+  // run carries on; the first sync is held until it is done.
+  const history = await readSaidNoHistory({ id: g.locationUuid, listId: chosen.id, token: g.token, prefix: g.dc }, { budgetMs: HISTORY_ROUTE_BUDGET_MS })
+  if (!history.complete) console.warn('[mailchimp-audiences] full read not finished:', history.reason, JSON.stringify({ pages: history.pages, ms: history.ms }))
+
   // Picking an audience does NOT start a sync and does not touch
   // mailchimp_sync_live — it records a choice and nothing else.
   return NextResponse.json({
     notification: notification.ok ? notification.did : 'not_set_up',
+    said_no_read: history.complete ? 'done' : 'pending',
     list_id: chosen.id, list_name: chosen.name,
     changed: saved.changed, progress_reset: saved.progressReset, previous_list_name: saved.previousName,
   })

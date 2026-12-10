@@ -15,6 +15,8 @@ import { join } from 'path'
 
 const TEST_LOC = 'a8fe17f6-fd16-4ed3-8730-550a65d69ad6' // Test Location — open
 const CHATT = 'e7b05e53-7bd7-48de-a13b-10018c8b1b08'    // Chattanooga — Coming soon
+// Central Denver (tarag@) — NOT in roll-out 1 (Kevin, 2026-12-10; Northwest Arkansas is tara@).
+const CENTRAL_DENVER = '1afcb77f-1465-4844-be96-76354825f51d'
 
 let caller: any = null
 const touched: string[] = [] // every downstream call that would act
@@ -36,7 +38,7 @@ vi.mock('@/lib/supabase-service', () => {
         c._f = field; c._v = value; return c
       },
       maybeSingle: async () => {
-        if (table === 'locations' && c._f === 'id' && (c._v === TEST_LOC || c._v === CHATT)) {
+        if (table === 'locations' && c._f === 'id' && (c._v === TEST_LOC || c._v === CHATT || c._v === CENTRAL_DENVER)) {
           return { data: { id: c._v, location_id: c._v === TEST_LOC ? 'loc_test' : 'loc_chatt', name: 'x', mailchimp_access_token: 'tok', mailchimp_server_prefix: 'us1', mailchimp_connected: true }, error: null }
         }
         touched.push(`db:${table}`); return { data: null, error: null }
@@ -60,6 +62,12 @@ vi.mock('@/lib/mailchimp-connection-write', () => ({
   saveConnection: async () => { touched.push('write:connection'); return { ok: true } },
   clearConnection: async () => { touched.push('write:clear'); return { ok: true } },
 }))
+// 2026-12-10: choosing an audience also starts the full read of old
+// unsubscribes (lib/mailchimp-said-no.ts) — recorded here like every other touch.
+vi.mock('@/lib/mailchimp-said-no', () => ({
+  readSaidNoHistory: async () => { touched.push('read:said-no-history'); return { complete: true } },
+  HISTORY_ROUTE_BUDGET_MS: 40_000,
+}))
 vi.mock('@/lib/mailchimp-review-load', () => ({ loadReview: async () => { touched.push('read:review'); return { ok: true } } }))
 vi.mock('@/lib/mailchimp-review-choices', () => ({ saveChoice: async () => { touched.push('write:tick'); return { ok: true } } }))
 
@@ -82,6 +90,18 @@ const routes = {
   review: () => import('../app/api/mailchimp/review/route'),
   overview: () => import('../app/api/mailchimp/overview/route'),
 }
+
+describe('Central Denver is not in roll-out 1 (tarag@, not tara@ at Northwest Arkansas)', () => {
+  it('its owner cannot start a connection or choose a list', async () => {
+    caller = owner(CENTRAL_DENVER)
+    const c = await (await routes.connect()).GET(req('/api/mailchimp/connect'))
+    expect(c.status).toBe(403)
+    expect(await c.json()).toEqual({ error: 'mailchimp_coming_soon' })
+    const a = await (await routes.audiences()).POST(req('/api/mailchimp/audiences', { list_id: 'abc123' }))
+    expect(a.status).toBe(403)
+    expect(touched).toEqual([])
+  })
+})
 
 describe('an owner at a "Coming soon" location, calling the route directly', () => {
   it('cannot START A CONNECTION: refused, no Mailchimp sign-in link, no state cookie', async () => {
@@ -155,7 +175,8 @@ describe('the same calls at Test Location still work (so the refusals above are 
     caller = owner(TEST_LOC)
     const res = await (await routes.audiences()).POST(req('/api/mailchimp/audiences', { list_id: 'abc123' }))
     expect(res.status).toBe(200)
-    expect(touched).toEqual(['mailchimp:list-audiences', 'write:audience'])
+    // 2026-12-10: then the full read of old unsubscribes, before any first sync.
+    expect(touched).toEqual(['mailchimp:list-audiences', 'write:audience', 'read:said-no-history'])
   })
 
   it('the Test Location owner can read the ticks', async () => {

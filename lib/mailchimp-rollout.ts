@@ -14,8 +14,15 @@
 // places that ask it: components/settings/ConnectionsPage.jsx and the
 // CONNECTION_SECTIONS line in components/BeeHub.jsx).
 
+//
+// ROLL-OUT 1 (Kevin, 2026-12-10): Portland (whitney@), Palm Beach (ankur@) and
+// Northwest Arkansas (tara@ — NOT tarag@, who is Central Denver and is not in
+// this roll-out). Test Location stays. Ids checked against production that day.
 export const MAILCHIMP_OPEN_LOCATIONS: Readonly<Record<string, string>> = {
   'a8fe17f6-fd16-4ed3-8730-550a65d69ad6': 'Test Location',
+  '80ffb75d-44a9-4160-aee1-9919dd97de97': 'Portland',
+  '1b62628f-e3be-4024-be2d-e8179f09f740': 'Palm Beach',
+  'ca048441-2f72-4f61-9430-e6e7f5fb2b23': 'Northwest Arkansas',
 }
 
 export function mailchimpOpenFor(locationUuid: unknown): boolean {

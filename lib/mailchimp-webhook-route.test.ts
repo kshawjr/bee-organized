@@ -86,10 +86,12 @@ describe('the hourly sweep', () => {
     expect((await sweep('Bearer nope')).status).toBe(401)
     expect(h.runs).toEqual([])
   })
-  it('the right secret → the ongoing sync runs for Test Location, and only Test Location', async () => {
+  // Roll-out 1 (Kevin, 2026-12-10): every location on the roll-out list, and
+  // only those — Test Location, Portland, Palm Beach, Northwest Arkansas.
+  it('the right secret → the ongoing sync runs for the four open locations, and only those', async () => {
     process.env.CRON_SECRET = 's3cret'
     expect((await sweep('Bearer s3cret')).status).toBe(200)
-    expect(h.runs).toEqual([[TEST, { trigger: 'sweep' }]])
+    expect(h.runs).toEqual([TEST, '80ffb75d-44a9-4160-aee1-9919dd97de97', '1b62628f-e3be-4024-be2d-e8179f09f740', 'ca048441-2f72-4f61-9430-e6e7f5fb2b23'].map((id) => [id, { trigger: 'sweep' }]))
   })
   it('it is in the cron list, hourly', async () => {
     const v = JSON.parse((await import('fs')).readFileSync('vercel.json', 'utf8'))

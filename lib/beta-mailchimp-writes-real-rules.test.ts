@@ -66,7 +66,7 @@ describe('the rules copy is the real one, and every rule in it can be read', () 
     for (const [col, file] of Object.entries(PENDING_COLUMNS)) {
       const [table, name] = col.split('.')
       const sql = readFileSync(join(process.cwd(), file), 'utf8')
-      expect(sql, `${file} adds ${name}`).toMatch(new RegExp(`ALTER TABLE public\\.${table}[\\s\\S]*ADD COLUMN ${name}\\s+timestamptz`))
+      expect(sql, `${file} adds ${name}`).toMatch(new RegExp(`ALTER TABLE public\\.${table}[\\s\\S]*ADD COLUMN ${name}\\s+(timestamptz|text)\\b`))
       // Once the migration has run and lib/db-columns.snapshot.txt is
       // refreshed, this fails: delete the line from PENDING_COLUMNS.
       expect(realSchema().get(table)!.has(name), `${col} is real now — remove it from PENDING_COLUMNS`).toBe(false)

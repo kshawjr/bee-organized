@@ -82,6 +82,7 @@ import { loadReview, type ReviewLoad } from './mailchimp-review-load'
 import { isIncluded, matchedByPhone } from './mailchimp-review'
 import { emailKey } from './mailchimp-rules'
 import { scrub } from './mailchimp-audience-look'
+import { saidNoHistoryState, SAID_NO_READ_PENDING_WORDS } from './mailchimp-said-no'
 import { mailchimpOpenFor } from './mailchimp-rollout'
 import { DUPLICATE_REASONS, foldActivity, nurturingVerdict } from './network/nurturing'
 import { buyerTag, stageTag } from './mailchimp-status-tags'
@@ -149,7 +150,7 @@ export function buildMemberTags(args: {
 export type SyncRefusal =
   | 'sync_not_enabled' | 'not_connected' | 'no_audience' | 'location_not_found'
   | 'mailchimp_unreadable' | 'signup_flows_live' | 'beehub_unreadable' | 'choices_not_ready'
-  | 'no_list_unreadable' | 'needs_confirmation'
+  | 'no_list_unreadable' | 'needs_confirmation' | 'said_no_read_pending'
 
 export type FlowLine = { name: string; status: string; start: string; subjects?: string[] }
 export type HeldTag = { tag: string; flows: string[]; people: number }
@@ -206,6 +207,7 @@ type Deps = {
   loadSuppressed?: (emails: readonly unknown[]) => Promise<Set<string>>
   budgetMs?: number
   batchSize?: number
+  historyStateImpl?: (db: any, locationUuid: string) => Promise<'done' | 'not_done' | 'unreadable'>
 }
 
 // Kept under its old name: the route and its tests call it. It no longer
@@ -225,6 +227,7 @@ export async function syncWebsiteLeadsToMailchimp(
   const flowsOf = deps.readFlowsImpl || readFlows
   const reviewOf = deps.loadReviewImpl || loadReview
   const saidNoOf = deps.loadSuppressed || loadSaidNoSet
+  const historyOf = deps.historyStateImpl || saidNoHistoryState
 
   // ── 1. The switch ───────────────────────────────────────────
   const { data: loc, error: locErr } = await db
@@ -237,6 +240,18 @@ export async function syncWebsiteLeadsToMailchimp(
   if (!loc.mailchimp_list_id) return refuse('no_audience')
   // False means false — nothing is sent, nothing is read.
   if (!loc.mailchimp_sync_live) return refuse('sync_not_enabled')
+
+  // ── 1b. The full read of old unsubscribes, before any FIRST sync ──
+  // (lib/mailchimp-said-no.ts, Kevin 2026-12-10). Until every unsubscribed and
+  // cleaned contact in this audience has been read and recorded, the first
+  // sync sends nothing. Unreadable (the column not there yet) is not done.
+  {
+    const fs = await db.from('locations').select('mailchimp_first_sync_at').eq('id', locationUuid).maybeSingle()
+    const isFirst = !!fs?.error || !fs?.data?.mailchimp_first_sync_at
+    if (isFirst && (await historyOf(db, locationUuid)) !== 'done') {
+      return refuse('said_no_read_pending', { words: SAID_NO_READ_PENDING_WORDS })
+    }
+  }
 
   const token = loc.mailchimp_access_token as string
   const prefix = loc.mailchimp_server_prefix as string

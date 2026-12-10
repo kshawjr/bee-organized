@@ -166,7 +166,9 @@ function mailchimp(seed: Record<string, { status: string; tags?: string[]; fname
   }
   const writes = () => s.calls.filter((c) => c.method !== 'GET')
   const tagsOf = (e: string) => Array.from(members.get(e)?.tags || []).sort()
-  return { s, members, writes, tagsOf, deps: (now = NOW, extra: Record<string, any> = {}) => ({ db: fakeDb(), fetchImpl: fetchImpl as any, readFlowsImpl, sleep: async () => {}, now: () => now, saidNoImpl: async () => saidNo, partnerBlockImpl: async (_db: any, id: string) => blocks[id] ?? null, ...extra }) }
+  return { s, members, writes, tagsOf, deps: (now = NOW, extra: Record<string, any> = {}) => ({ db: fakeDb(), fetchImpl: fetchImpl as any, readFlowsImpl, sleep: async () => {}, now: () => now, saidNoImpl: async () => saidNo, partnerBlockImpl: async (_db: any, id: string) => blocks[id] ?? null,
+    // The full read of old unsubscribes is done here; its own tests are in lib/mailchimp-said-no-history.test.ts.
+    historyStateImpl: async () => 'done' as const, ...extra }) }
 }
 let blocks: Record<string, string> = {}
 beforeEach(() => { blocks = {} })

@@ -41,7 +41,12 @@ function fakeDb(o: { leads: any[]; location?: any; noListBroken?: boolean; looku
   }
   const location = {
     id: LOC, location_id: 'loc_t', mailchimp_connected: true, mailchimp_access_token: TOKEN, mailchimp_server_prefix: 'us9',
-    mailchimp_list_id: LIST, mailchimp_list_name: 'Bee Organized Friends', mailchimp_sync_live: true, mailchimp_first_sync_at: null, ...(o.location || {}),
+    mailchimp_list_id: LIST, mailchimp_list_name: 'Bee Organized Friends', mailchimp_sync_live: true, mailchimp_first_sync_at: null,
+    // The full read of old unsubscribes (lib/mailchimp-said-no.ts) is done for
+    // this audience, so these tests reach the first sync. Its own hold is
+    // proven in lib/mailchimp-said-no-history.test.ts.
+    mailchimp_said_no_read_at: '2026-12-10T00:00:00.000Z', mailchimp_said_no_read_list: (o.location || {}).mailchimp_list_id ?? LIST,
+    ...(o.location || {}),
   }
   const writes: { table: string; op: string; patch?: any; ids?: string[]; row?: any }[] = []
   const from = (table: string) => {
@@ -828,6 +833,13 @@ describe('a cleared location asks the first-sync question again, with the count 
     const saved = await saveAudience(LOC, { id: LIST, name: 'Bee Organized Friends' }, { db: enforceRealRules(s.dbx.db) })
     expect(saved).toEqual({ ok: true, changed: true, progressReset: true, previousName: 'Old Audience' })
     expect([s.dbx.location.mailchimp_first_sync_at, s.dbx.location.mailchimp_review_done_at]).toEqual([null, null])
+    // 2026-12-10: the new audience has not had its full read of old
+    // unsubscribes (the one on record was for 'oldlist01') → held, nothing sent.
+    const held = await s.run()
+    expect(held).toMatchObject({ ran: false, reason: 'said_no_read_pending' })
+    expect(s.posts()).toEqual([])
+    // Once this audience has been read, the first-sync question is asked.
+    s.dbx.location.mailchimp_said_no_read_list = LIST
     const r = await s.run()
     expect(r).toMatchObject({ ran: false, reason: 'needs_confirmation' })
     expect(r.confirm).toMatchObject({ count: 3, listId: LIST, listName: 'Bee Organized Friends' })

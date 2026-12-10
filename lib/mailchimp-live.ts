@@ -74,7 +74,7 @@ import { apiBase } from './mailchimp'
 import { emailKey } from './mailchimp-rules'
 import { readFlows, type FlowsRead } from './mailchimp-flows'
 import { mailchimpOpenFor, MAILCHIMP_OPEN_LOCATIONS } from './mailchimp-rollout'
-import { catchUpSaidNo, saidNoLocation, type CatchUpReport } from './mailchimp-said-no'
+import { catchUpSaidNo, saidNoLocation, saidNoHistoryState, readSaidNoHistory, type CatchUpReport, type HistoryReport } from './mailchimp-said-no'
 import { ensureNotification, type NotifyResult } from './mailchimp-notification'
 import { loadSaidNoSet } from './marketing-no-list'
 import { loadRefusals, isHeld, recordRefusal, clearRefusal, recordSaidNo, classifyRefusal } from './mailchimp-refusals'
@@ -93,6 +93,8 @@ export const LIVE_EVERY_MINUTES = 15
 export const LIVE_PROMISE = `Changes reach Mailchimp within ${LIVE_EVERY_MINUTES} minutes.`
 /** The route may run 300 s; stop starting new work after this. */
 export const LIVE_TIME_BUDGET_MS = 240_000
+/** The most of one run the full read of old unsubscribes may use (it carries on next run). */
+export const HISTORY_BUDGET_MS = 150_000
 /** Changed records taken per run (the rest wait for the next run). */
 export const DUE_LIMIT = 2000
 
@@ -208,6 +210,7 @@ type Deps = {
   now?: () => number
   readFlowsImpl?: (args: any) => Promise<FlowsRead>
   saidNoImpl?: (emails: string[]) => Promise<Set<string>>
+  historyStateImpl?: (db: any, locationUuid: string) => Promise<'done' | 'not_done' | 'unreadable'>
   partnerBlockImpl?: (db: any, partnerId: string) => Promise<string | null>
   open?: (locationUuid: string) => boolean
   /** Reads only — Bee Hub and Mailchimp GETs, the journey check included —
@@ -245,6 +248,7 @@ export type LiveReport = {
   saidNo?: Record<string, CatchUpReport>
   /** The audience's notification to Bee Hub, made sure of every run. */
   notifications?: Record<string, NotifyResult>
+  saidNoHistory?: Record<string, HistoryReport>
   dryRun?: boolean
   /** Dry run: every changed record that has no line in `preview`, and why. */
   notListed?: Array<{ record: string; email: string | null; why: string; words: string }>
@@ -317,7 +321,7 @@ export async function runLiveSync(deps: Deps = {}): Promise<LiveReport> {
   const now = deps.now || Date.now
   const start = now()
   const startIso = new Date(start).toISOString()
-  const report: LiveReport = { due: 0, locations: 0, added: 0, restored: 0, updated: 0, unsubscribed: 0, archived: 0, tagsAdded: 0, tagsRemoved: 0, tagsHeld: [], held: 0, gaveUp: 0, refused: 0, notReady: 0, stopped: null, saidNo: {}, notifications: {}, ...(deps.dryRun ? { dryRun: true, preview: [], notListed: [] } : {}) }
+  const report: LiveReport = { due: 0, locations: 0, added: 0, restored: 0, updated: 0, unsubscribed: 0, archived: 0, tagsAdded: 0, tagsRemoved: 0, tagsHeld: [], held: 0, gaveUp: 0, refused: 0, notReady: 0, stopped: null, saidNo: {}, notifications: {}, saidNoHistory: {}, ...(deps.dryRun ? { dryRun: true, preview: [], notListed: [] } : {}) }
 
   // FL-136, FIRST: who said no or bounced in Mailchimp lately, at every open,
   // connected location (sending switched on or not — Bee Hub's own emails must
@@ -333,6 +337,15 @@ export async function runLiveSync(deps: Deps = {}): Promise<LiveReport> {
     // The audience's notification to Bee Hub (subscribe, unsubscribe, cleaned),
     // made or put right if it is missing or wrong (lib/mailchimp-notification.ts).
     report.notifications![id] = await ensureNotification(loc, { fetchImpl: deps.fetchImpl, dryRun: deps.dryRun })
+    // The once-per-connection full read of old unsubscribes and bounces, if
+    // choosing the audience did not finish it (lib/mailchimp-said-no.ts). Until
+    // it is done, that location's first sync is held.
+    if ((await (deps.historyStateImpl || saidNoHistoryState)(db, id)) !== 'done') {
+      const left = LIVE_TIME_BUDGET_MS - (now() - start)
+      report.saidNoHistory![id] = left > 20_000
+        ? await readSaidNoHistory(loc, { db, fetchImpl: deps.fetchImpl, sleep: deps.sleep, now: deps.now, dryRun: deps.dryRun, saidNoImpl: deps.saidNoImpl as any, budgetMs: Math.min(HISTORY_BUDGET_MS, left - 15_000) })
+        : { complete: false, reason: 'time', unsubscribedInMailchimp: 0, cleanedInMailchimp: 0, saidNo: 0, alreadyNo: 0, bounced: 0, alreadyBounced: 0, notSaved: 0, pages: 0, ms: 0 }
+    }
     report.saidNo![id] = await catchUpSaidNo(loc, { db, fetchImpl: deps.fetchImpl, sleep: deps.sleep, now: deps.now, dryRun: deps.dryRun })
   }
 

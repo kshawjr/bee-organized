@@ -263,7 +263,12 @@ export function unreadableRules(): string[] {
 // adds it, and that the line goes once the column is in the snapshot.
 // (mailchimp_progress_dates.sql was run by Kevin 2026-11-26 10:37; its two
 // columns are in the real schema now.)
-export const PENDING_COLUMNS: Record<string, string> = {}
+export const PENDING_COLUMNS: Record<string, string> = {
+  // The full read's "done" stamp (lib/mailchimp-said-no.ts readSaidNoHistory).
+  // Error-tolerant: a failed stamp is reported as not done, and the first sync stays held.
+  'locations.mailchimp_said_no_read_at': 'migrations/mailchimp_said_no_read.sql',
+  'locations.mailchimp_said_no_read_list': 'migrations/mailchimp_said_no_read.sql',
+}
 
 // ── Tables a migration creates that the real database does not have YET ──
 // Their rules, written exactly as Postgres will report them, so new code is

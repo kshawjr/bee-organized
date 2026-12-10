@@ -731,8 +731,17 @@ describe('Mailchimp is "Coming soon" everywhere but Test Location', () => {
   const NEVER = '4d5e6f70-3333-4444-8555-666677778888'
   const where = (id: string, over: Record<string, any> = {}) => ({ ...loc(over), id, name: 'Somewhere' })
 
-  it('only Test Location is open, by its id', () => {
-    expect(MAILCHIMP_OPEN_LOCATIONS).toEqual({ 'a8fe17f6-fd16-4ed3-8730-550a65d69ad6': 'Test Location' })
+  // Roll-out 1 (Kevin, 2026-12-10): Portland, Palm Beach and Northwest
+  // Arkansas join Test Location. Exactly these four, by id.
+  it('only Test Location, Portland, Palm Beach and Northwest Arkansas are open, by their ids', () => {
+    expect(MAILCHIMP_OPEN_LOCATIONS).toEqual({
+      'a8fe17f6-fd16-4ed3-8730-550a65d69ad6': 'Test Location',
+      '80ffb75d-44a9-4160-aee1-9919dd97de97': 'Portland',
+      '1b62628f-e3be-4024-be2d-e8179f09f740': 'Palm Beach',
+      'ca048441-2f72-4f61-9430-e6e7f5fb2b23': 'Northwest Arkansas',
+    })
+    // Central Denver (tarag@) is not in this roll-out; nor are the Denver look-alikes.
+    for (const x of ['1afcb77f-1465-4844-be96-76354825f51d', 'b89a51db-e704-4c0d-9345-266cb2047a04', '2e53022f-e91c-4ec9-9aac-57fe78a9228f', 'loc_portland', 'Portland', '80FFB75D-44A9-4160-AEE1-9919DD97DE97']) expect(mailchimpOpenFor(x), x).toBe(false)
     expect(mailchimpOpenFor(LOC)).toBe(true)
     for (const x of [CHATT, HALF, NEVER, '', null, undefined, 'loc_test', 'Test Location', 'A8FE17F6-FD16-4ED3-8730-550A65D69AD6']) expect(mailchimpOpenFor(x), String(x)).toBe(false)
   })

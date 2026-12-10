@@ -42,6 +42,10 @@ const filters = findFilters(files).filter(f => schema.has(f.table))
 const PENDING: Record<string, string> = {
   'lib/email-signature-resolve.ts hub_users.signature_linkedin_url':
     'migrations/signature_linkedin.sql not run; loadPersonLinkedin reads it alone and answers { value: null, ready: false } on the error',
+  'lib/mailchimp-said-no.ts locations.mailchimp_said_no_read_at':
+    'migrations/mailchimp_said_no_read.sql not run; saidNoHistoryState reads it alone and answers "unreadable" on the error, which holds every first sync (fail closed)',
+  'lib/mailchimp-said-no.ts locations.mailchimp_said_no_read_list':
+    'migrations/mailchimp_said_no_read.sql not run; same read as mailchimp_said_no_read_at',
 }
 
 // Filters on a column a migration has not added yet, on the same terms.
