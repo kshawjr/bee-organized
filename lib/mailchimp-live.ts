@@ -127,8 +127,8 @@ export function partnerTags(networkTypes: unknown): string[] {
 
 // ── Pure: what each record wants, and the contact's merged want ──
 export type RecordWant =
-  | { key: string; state: 'skip' | 'out' | 'leave' | 'no' }
-  | { key: string; state: 'hold'; reason: string }
+  | { key: string; state: 'skip' | 'out' | 'leave' | 'no'; why?: string }
+  | { key: string; state: 'hold'; reason: string; why?: string }
   | { key: string; state: 'in'; kind: 'lead'; fname: string; lname: string; createdAt: string; buyer: string; stage: string | null; own: string[]; restore: boolean }
   | { key: string; state: 'in'; kind: 'partner'; fname: string; lname: string; createdAt: string; tags: string[] }
 
@@ -220,7 +220,7 @@ type Deps = {
 export type PreviewLine = {
   email: string
   records: string[]
-  action: 'add' | 'put_back' | 'already_there' | 'left_alone' | 'update' | 'unsubscribe' | 'archive' | 'email_change' | 'held'
+  action: 'add' | 'put_back' | 'already_there' | 'left_alone' | 'update' | 'unsubscribe' | 'nothing_to_do' | 'archive' | 'email_change' | 'held'
   inMailchimpNow?: string
   names?: { FNAME?: string; LNAME?: string } | null
   tagAdds?: string[]
@@ -238,6 +238,10 @@ export type LiveReport = {
   held: number; gaveUp: number; refused: number; notReady: number
   stopped: string | null
   dryRun?: boolean
+  /** Dry run: every changed record that has no line in `preview`, and why. */
+  notListed?: Array<{ record: string; email: string | null; why: string; words: string }>
+  /** Dry run: due = records in preview lines + notListed (+ records at other locations, not looked at). */
+  accounted?: { due: number; inPreview: number; notListed: number; otherLocations: number; addsUp: boolean }
   journeys?: { readable: boolean; signupLive: string[]; tagLive: string[]; otherLive: string[] }
   preview?: PreviewLine[]
 }
@@ -251,6 +255,27 @@ async function partnerBlock(db: any, partnerId: string): Promise<string | null> 
 }
 
 const rkey = (kind: string, id: string) => `${kind}:${id}`
+
+// Why a changed record gets no line in a dry run, in Kevin's words.
+const NOT_LISTED_WORDS: Record<string, string> = {
+  up_to_date: 'Already in Mailchimp exactly as Bee Hub would send them. Nothing to send.',
+  still_in_inbox: 'Still a new enquiry in the Inbox. Not sent until they move past it; never archived for it.',
+  address_refused: 'Mailchimp keeps refusing this address. Left alone.',
+  icon_greyed: 'Their Mailchimp icon is greyed. The icon handles them; the live sync leaves them alone.',
+  shares_address_left_alone: 'Shares an address with another record that is left alone (greyed, or still in the Inbox).',
+  already_unsubscribed: 'Said no to marketing, and Mailchimp already has them unsubscribed. Nothing to send.',
+  location_not_ready: 'Their location is not sending to Mailchimp. Not looked at.',
+}
+const GONE_WORDS: Record<string, string> = {
+  no_email: 'No email address', recycle_bin: 'In the Recycle Bin', archived: 'Archived', duplicate_or_junk: 'Closed as a duplicate or a junk lead',
+  deleted: 'Deleted', moved_away: 'Moved to another location', not_found: 'Not found', address_unsubscribed: 'Their address said no',
+}
+export function notListedWords(why: string): string {
+  if (NOT_LISTED_WORDS[why]) return NOT_LISTED_WORDS[why]
+  const never = why.endsWith('_never_sent')
+  const base = GONE_WORDS[why.replace(/_never_sent$/, '')] || why
+  return never ? `${base}, and Bee Hub never sent them to Mailchimp, so there is nothing to archive.` : `${base}.`
+}
 const splitName = (name: unknown): [string, string] => {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean)
   return parts.length ? [parts[0], parts.slice(1).join(' ')] : ['', '']
@@ -284,7 +309,7 @@ export async function runLiveSync(deps: Deps = {}): Promise<LiveReport> {
   const now = deps.now || Date.now
   const start = now()
   const startIso = new Date(start).toISOString()
-  const report: LiveReport = { due: 0, locations: 0, added: 0, restored: 0, updated: 0, unsubscribed: 0, archived: 0, tagsAdded: 0, tagsRemoved: 0, tagsHeld: [], held: 0, gaveUp: 0, refused: 0, notReady: 0, stopped: null, ...(deps.dryRun ? { dryRun: true, preview: [] } : {}) }
+  const report: LiveReport = { due: 0, locations: 0, added: 0, restored: 0, updated: 0, unsubscribed: 0, archived: 0, tagsAdded: 0, tagsRemoved: 0, tagsHeld: [], held: 0, gaveUp: 0, refused: 0, notReady: 0, stopped: null, ...(deps.dryRun ? { dryRun: true, preview: [], notListed: [] } : {}) }
 
   const { data: due, error: dueErr } = await db.from('mailchimp_changes').select('kind, record_id, changed_at, held_since, held_reason, tries')
     .lte('next_try_at', startIso).order('changed_at', { ascending: true }).limit(DUE_LIMIT)
@@ -328,17 +353,37 @@ export async function runLiveSync(deps: Deps = {}): Promise<LiveReport> {
     if (now() - start > LIVE_TIME_BUDGET_MS) { report.stopped = 'time_budget'; for (const k of Array.from(set)) note(k, { held: 'time' }); continue }
     report.locations++
     const r = await runLocation(loc, Array.from(set), sentByRecord, report, deps)
-    if (r === 'not_ready') { report.notReady++; for (const k of Array.from(set)) notReadyKeys.add(k); continue }
+    if (r === 'not_ready') {
+      report.notReady++
+      for (const k of Array.from(set)) { notReadyKeys.add(k); if (deps.dryRun) report.notListed?.push({ record: k, email: null, why: 'location_not_ready', words: notListedWords('location_not_ready') }) }
+      continue
+    }
     for (const [k, o] of Array.from(r.entries())) note(k, o)
   }
 
   // A dry run writes nothing: every changed record stays for the real run.
+  const looked = new Set<string>(Array.from(byLocation.values()).flatMap((x) => Array.from(x)))
+  if (deps.dryRun) {
+    // The counters say what the real run WOULD do (Kevin, 2026-12-10).
+    const lines = report.preview || []
+    const count = (...a: string[]) => lines.filter((l) => a.includes(l.action)).length
+    report.added = count('add'); report.restored = count('put_back'); report.unsubscribed = count('unsubscribe'); report.archived = count('archive')
+    report.updated = lines.filter((l) => l.action === 'email_change' || ((l.action === 'update' || l.action === 'already_there') && ((l.names && Object.keys(l.names).length) || (l.tagAdds || []).length || (l.tagRemoves || []).length))).length
+    report.held = count('held')
+    report.tagsAdded = lines.reduce((n, l) => n + (l.action === 'held' ? 0 : (l.tagAdds || []).length), 0)
+    report.tagsRemoved = lines.reduce((n, l) => n + (l.action === 'held' ? 0 : (l.tagRemoves || []).length), 0)
+    report.tagsHeld = dedupe(lines.flatMap((l) => l.tagsHeld || []))
+    const dueKeys = new Set(due.map((d: any) => rkey(d.kind, d.record_id)))
+    const inPreview = new Set(lines.flatMap((l) => l.records).filter((k) => dueKeys.has(k))).size
+    const notListed = report.notListed?.length || 0
+    const otherLocations = deps.onlyLocation ? due.filter((d: any) => !looked.has(rkey(d.kind, d.record_id))).length : 0
+    report.accounted = { due: report.due, inPreview, notListed, otherLocations, addsUp: inPreview + notListed + otherLocations === report.due }
+  }
   if (deps.dryRun) { console.info('[mailchimp-live] dry run', JSON.stringify({ due: report.due, contacts: report.preview?.length || 0 })); return report }
 
   // Close each changed record: done → off the list (unless it changed again
   // during this run); held → tried again next run, given up after 30 days.
   // Only the records this run looked at (onlyLocation leaves the rest alone).
-  const looked = new Set<string>(Array.from(byLocation.values()).flatMap((x) => Array.from(x)))
   const nowIso = new Date(now()).toISOString()
   for (const d of due) {
     const k = rkey(d.kind, d.record_id)
@@ -449,14 +494,16 @@ async function runLocation(locationUuid: string, changedKeys: string[], sentByRe
       const key = rkey('lead', id)
       const k = emailKey(row?.email)
       leadRows[id] = row
-      if (!row || row.location_uuid !== locationUuid) { wants.set(key, { key, state: 'out', email: null }); continue }
-      if (row.mailchimp_choice === 'out') { wants.set(key, { key, state: 'skip', email: k }); continue }
+      if (!row) { wants.set(key, { key, state: 'out', why: 'deleted', email: null }); continue }
+      if (row.location_uuid !== locationUuid) { wants.set(key, { key, state: 'out', why: 'moved_away', email: null }); continue }
+      if (row.mailchimp_choice === 'out') { wants.set(key, { key, state: 'skip', why: 'icon_greyed', email: k }); continue }
       const status = facts.statusById[id]
       const reason = lastReason.get(id)?.reason
       const gone = !k || row.is_junk === true || !!row.archived_at || !!(reason && DUPLICATE_REASONS.includes(reason))
-      if (gone) { wants.set(key, { key, state: 'out', email: k }); continue }
-      if (!status || status === 'New' || status === 'Attempting' || (refusals.ok && isHeld(refusals.byKey.get(k)))) { wants.set(key, { key, state: 'leave', email: k }); continue }
-      if (row.marketing_opt_out === true || row.marketing_unsubscribed_at || saidNo.has(k)) { wants.set(key, { key, state: 'no', email: k }); continue }
+      if (gone) { wants.set(key, { key, state: 'out', why: !k ? 'no_email' : row.is_junk === true ? 'recycle_bin' : row.archived_at ? 'archived' : 'duplicate_or_junk', email: k }); continue }
+      if (!status || status === 'New' || status === 'Attempting') { wants.set(key, { key, state: 'leave', why: 'still_in_inbox', email: k }); continue }
+      if (refusals.ok && isHeld(refusals.byKey.get(k))) { wants.set(key, { key, state: 'leave', why: 'address_refused', email: k }); continue }
+      if (row.marketing_opt_out === true || row.marketing_unsubscribed_at || saidNo.has(k)) { wants.set(key, { key, state: 'no', why: 'said_no', email: k }); continue }
       const st = facts.statusTagsById[id]
       const [fn, ln] = row.first_name || row.last_name ? [String(row.first_name || ''), String(row.last_name || '')] : splitName(row.name)
       wants.set(key, { key, email: k, state: 'in', kind: 'lead', fname: fn, lname: ln, createdAt: String(row.created_at || ''), buyer: st?.buyer || 'Bee Hub: Never', stage: st?.stage ?? null, own: st?.own || [], restore: BEE_HUB_ARCHIVED.has(String(row.mailchimp_status || '')) })
@@ -469,15 +516,15 @@ async function runLocation(locationUuid: string, changedKeys: string[], sentByRe
         found.add(p.id)
         const key = rkey('partner', p.id)
         const k = emailKey(p.email)
-        if (p.location_id !== locationUuid || p.deleted_at || !k) { wants.set(key, { key, state: 'out', email: k }); continue }
+        if (p.location_id !== locationUuid || p.deleted_at || !k) { wants.set(key, { key, state: 'out', why: p.location_id !== locationUuid ? 'moved_away' : p.deleted_at ? 'deleted' : 'no_email', email: k }); continue }
         const block = await blockOf(db, p.id)
-        if (block === 'check_failed') { wants.set(key, { key, state: 'hold', reason: 'mailchimp_unreadable', email: k }); continue }
-        if (block === 'unsubscribed' || block === 'address_unsubscribed') { wants.set(key, { key, state: 'no', email: k }); continue }
-        if (block) { wants.set(key, { key, state: 'out', email: k }); continue }
+        if (block === 'check_failed') { wants.set(key, { key, state: 'hold', reason: 'mailchimp_unreadable', why: 'partner_check_failed', email: k }); continue }
+        if (block === 'unsubscribed' || block === 'address_unsubscribed') { wants.set(key, { key, state: 'no', why: 'said_no', email: k }); continue }
+        if (block) { wants.set(key, { key, state: 'out', why: block, email: k }); continue }
         const [fn, ln] = p.first_name || p.last_name ? [String(p.first_name || ''), String(p.last_name || '')] : splitName(p.name)
         wants.set(key, { key, email: k, state: 'in', kind: 'partner', fname: fn, lname: ln, createdAt: String(p.created_at || ''), tags: partnerTags(p.network_types) })
       }
-      for (const id of allPartnerIds.slice(i, i + 200)) if (!found.has(id)) wants.set(rkey('partner', id), { key: rkey('partner', id), state: 'out', email: null })
+      for (const id of allPartnerIds.slice(i, i + 200)) if (!found.has(id)) wants.set(rkey('partner', id), { key: rkey('partner', id), state: 'out', why: 'deleted', email: null })
     }
   } catch { holdAll(changedKeys, 'mailchimp_unreadable'); return out }
 
@@ -517,13 +564,29 @@ async function runLocation(locationUuid: string, changedKeys: string[], sentByRe
   const work = items.filter((it) => it.plan.kind !== 'none' && it.plan.kind !== 'hold')
   const preview = (line: PreviewLine) => { report.preview?.push(line) }
   if (deps.dryRun) for (const it of items) if (it.plan.kind === 'hold') preview({ email: it.email, records: keysOfMember(it.email), action: 'held', held: it.plan.reason })
-  if (!work.length) return out
+  // Every changed record a dry run does not list gets its own line saying why
+  // (Kevin, 2026-12-10: "73 due, 37 listed" must add up, record by record).
+  const accountForTheRest = () => {
+    if (!deps.dryRun) return
+    const listed = new Set((report.preview || []).flatMap((l) => l.records))
+    for (const key of changedKeys) {
+      if (listed.has(key)) continue
+      const w = wants.get(key) as any
+      const it = items.find((x) => keysOfMember(x.email).includes(key))
+      let why: string = w?.why || 'up_to_date'
+      if (w?.state === 'in') why = it?.want.action === 'skip' ? 'shares_address_left_alone' : 'up_to_date'
+      else if (w?.state === 'no') why = 'already_unsubscribed'
+      else if (w?.state === 'out' && !it?.sent) why = `${why}_never_sent`
+      report.notListed?.push({ record: key, email: w?.email ?? null, why, words: notListedWords(why) })
+    }
+  }
+  if (!work.length) { accountForTheRest(); return out }
 
   // THE JOURNEY CHECK, fresh, right before this location's sends.
   const readNow = () => flowsOf({ token, serverPrefix: prefix, listId, fetchImpl: doFetch, sleep })
   const flows = await readNow()
   if (!flows.ok) {
-    if (deps.dryRun) { report.journeys = { readable: false, signupLive: [], tagLive: [], otherLive: [] }; for (const it of work) preview({ email: it.email, records: keysOfMember(it.email), action: 'held', held: 'mailchimp_unreadable' }) }
+    if (deps.dryRun) { report.journeys = { readable: false, signupLive: [], tagLive: [], otherLive: [] }; for (const it of work) preview({ email: it.email, records: keysOfMember(it.email), action: 'held', held: 'mailchimp_unreadable' }); accountForTheRest() }
     for (const it of work) for (const k of keysOfMember(it.email)) out.set(k, { held: 'mailchimp_unreadable' }); return out
   }
   const signupLive = flows.mustPause.length > 0
@@ -539,7 +602,13 @@ async function runLocation(locationUuid: string, changedKeys: string[], sentByRe
       const records = keysOfMember(it.email)
       const p = it.plan
       if (p.kind === 'archive') { preview({ email: it.email, records, action: 'archive' }); continue }
-      if (p.kind === 'unsubscribe') { preview({ email: it.email, records, action: 'unsubscribe' }); continue }
+      if (p.kind === 'unsubscribe') {
+        const look = await mcGetStatus(doFetch, sleep, token, `${base}lists/${encodeURIComponent(listId)}/members/${memberHash(it.email)}?fields=status`)
+        const there = look === 'unreadable' ? 'unreadable' : look === 'absent' ? 'not there' : look.status
+        const action: PreviewLine['action'] = look === 'unreadable' ? 'held' : (there === 'subscribed' || there === 'pending') ? 'unsubscribe' : 'nothing_to_do'
+        preview({ email: it.email, records, action, inMailchimpNow: there, ...(look === 'unreadable' ? { held: 'mailchimp_unreadable' } : {}) })
+        continue
+      }
       if (p.kind !== 'in') continue
       const look = await mcGetStatus(doFetch, sleep, token, `${base}lists/${encodeURIComponent(listId)}/members/${memberHash(it.renameFrom || it.email)}?fields=status`)
       const there = look === 'unreadable' ? 'unreadable' : look === 'absent' ? 'not there' : look.status
@@ -555,6 +624,7 @@ async function runLocation(locationUuid: string, changedKeys: string[], sentByRe
       else if (p.add === 'restore' && there !== 'archived') action = there === 'not there' ? 'add' : 'already_there'
       preview({ email: it.email, records, action, inMailchimpNow: there, names: p.add === 'new' ? { FNAME: (it.want as any).fname, LNAME: (it.want as any).lname } : p.names, tagAdds, tagRemoves, tagsHeld, ...(held ? { held } : {}), ...(it.renameFrom ? { renameFrom: it.renameFrom } : {}) })
     }
+    accountForTheRest()
     return out
   }
 
@@ -576,6 +646,15 @@ async function runLocation(locationUuid: string, changedKeys: string[], sentByRe
       const binned = (it.sent?.records || []).filter((k) => k.startsWith('lead:')).map((k) => k.slice(5)).filter((id) => leadRows[id] && leadRows[id].location_uuid === locationUuid)
       if (binned.length) await db.from('leads').update({ mailchimp_status: 'archived_by_bee_hub', updated_at: stampIso() }).in('id', binned)
     } else if (it.plan.kind === 'unsubscribe') {
+      // Asked first: only someone Mailchimp has as subscribed is changed.
+      // Already unsubscribed, cleaned, archived, or not there → nothing is
+      // written (Kevin, 2026-12-10: never act on what Mailchimp already shows).
+      const look = await mcGetStatus(doFetch, sleep, token, `${base}lists/${encodeURIComponent(listId)}/members/${hash}?fields=status`)
+      if (look === 'unreadable') { hold(it, 'mailchimp_unreadable'); continue }
+      if (look === 'absent' || (look.status !== 'subscribed' && look.status !== 'pending')) {
+        newSent.set(it.email, { ...baseSent(it), records: recordsNow(it), status: look === 'absent' ? 'absent' : 'unsubscribed' })
+        continue
+      }
       const r = await mcPatch(doFetch, sleep, token, `${base}lists/${encodeURIComponent(listId)}/members/${hash}`, { status: 'unsubscribed' })
       if (!r.ok && !/http 404/.test(r.detail)) { hold(it, 'failed'); continue }
       if (r.ok) { report.unsubscribed++; touched.add(it.email) }
