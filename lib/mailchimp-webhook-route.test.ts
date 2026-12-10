@@ -41,8 +41,11 @@ describe('the address Mailchimp calls', () => {
     expect(h.runs).toEqual([[TEST, { trigger: 'webhook' }]])
     expect(await r.json()).toEqual({ ok: true, created: 1, greeted: 1 })
   })
-  it('anything but "subscribe", or another list → nothing runs', async () => {
-    for (const f of [{ type: 'unsubscribe', 'data[list_id]': 'aud1' }, { type: 'profile', 'data[list_id]': 'aud1' }, { type: 'subscribe', 'data[list_id]': 'other' }, {}]) {
+  // FL-136 (2026-12-10): "unsubscribe" and "cleaned" are now acted on too —
+  // through lib/mailchimp-said-no.ts, never the ongoing sync (tested in
+  // lib/mailchimp-said-no.test.ts). Everything else still does nothing.
+  it('anything but "subscribe" / "unsubscribe" / "cleaned", or another list → nothing runs', async () => {
+    for (const f of [{ type: 'unsubscribe', 'data[list_id]': 'other' }, { type: 'cleaned', 'data[list_id]': 'other' }, { type: 'profile', 'data[list_id]': 'aud1' }, { type: 'upemail', 'data[list_id]': 'aud1' }, { type: 'subscribe', 'data[list_id]': 'other' }, {}]) {
       expect((await post(url(TEST, key()), f as any)).status).toBe(200)
     }
     expect(h.runs).toEqual([])

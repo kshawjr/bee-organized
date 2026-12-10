@@ -28,7 +28,8 @@ export async function GET(req: NextRequest) {
   }
   try {
     const report = await runLiveSync()
-    console.log('[mailchimp-live] run', { due: report.due, locations: report.locations, added: report.added, updated: report.updated, archived: report.archived, held: report.held, gaveUp: report.gaveUp })
+    const saidNo = Object.values(report.saidNo || {})
+    console.log('[mailchimp-live] run', { saidNo: saidNo.reduce((n, r) => n + r.saidNo, 0), bounced: saidNo.reduce((n, r) => n + r.bounced, 0), saidNoFailed: saidNo.filter((r) => !r.ok).length, due: report.due, locations: report.locations, added: report.added, updated: report.updated, archived: report.archived, held: report.held, gaveUp: report.gaveUp })
     if (report.stopped && report.stopped !== 'time_budget') console.error('[mailchimp-live] stopped', { reason: report.stopped })
     return NextResponse.json({ ok: true, report })
   } catch (e: any) {

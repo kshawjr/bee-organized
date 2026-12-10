@@ -73,7 +73,8 @@ import { supabaseService } from './supabase-service'
 import { apiBase } from './mailchimp'
 import { emailKey } from './mailchimp-rules'
 import { readFlows, type FlowsRead } from './mailchimp-flows'
-import { mailchimpOpenFor } from './mailchimp-rollout'
+import { mailchimpOpenFor, MAILCHIMP_OPEN_LOCATIONS } from './mailchimp-rollout'
+import { catchUpSaidNo, saidNoLocation, type CatchUpReport } from './mailchimp-said-no'
 import { loadSaidNoSet } from './marketing-no-list'
 import { loadRefusals, isHeld, recordRefusal, clearRefusal, recordSaidNo, classifyRefusal } from './mailchimp-refusals'
 import { archiveMember, restoreArchivedMember, memberHash, BEE_HUB_ARCHIVED } from './mailchimp-member-archive'
@@ -214,6 +215,8 @@ type Deps = {
   dryRun?: boolean
   /** Only this location (the on-demand run, app/api/mailchimp/live-run). */
   onlyLocation?: string
+  /** Tests: the locations the said-no catch-up looks at (default: the roll-out list). */
+  saidNoLocations?: string[]
 }
 
 /** One contact in a dry run: what the real run would do, and why not if held. */
@@ -237,6 +240,8 @@ export type LiveReport = {
   tagsAdded: number; tagsRemoved: number; tagsHeld: string[]
   held: number; gaveUp: number; refused: number; notReady: number
   stopped: string | null
+  /** FL-136: who said no (or bounced) in Mailchimp, caught up before anything is sent. */
+  saidNo?: Record<string, CatchUpReport>
   dryRun?: boolean
   /** Dry run: every changed record that has no line in `preview`, and why. */
   notListed?: Array<{ record: string; email: string | null; why: string; words: string }>
@@ -309,7 +314,21 @@ export async function runLiveSync(deps: Deps = {}): Promise<LiveReport> {
   const now = deps.now || Date.now
   const start = now()
   const startIso = new Date(start).toISOString()
-  const report: LiveReport = { due: 0, locations: 0, added: 0, restored: 0, updated: 0, unsubscribed: 0, archived: 0, tagsAdded: 0, tagsRemoved: 0, tagsHeld: [], held: 0, gaveUp: 0, refused: 0, notReady: 0, stopped: null, ...(deps.dryRun ? { dryRun: true, preview: [], notListed: [] } : {}) }
+  const report: LiveReport = { due: 0, locations: 0, added: 0, restored: 0, updated: 0, unsubscribed: 0, archived: 0, tagsAdded: 0, tagsRemoved: 0, tagsHeld: [], held: 0, gaveUp: 0, refused: 0, notReady: 0, stopped: null, saidNo: {}, ...(deps.dryRun ? { dryRun: true, preview: [], notListed: [] } : {}) }
+
+  // FL-136, FIRST: who said no or bounced in Mailchimp lately, at every open,
+  // connected location (sending switched on or not — Bee Hub's own emails must
+  // stop either way). Before anything is sent, so nobody who just said no is
+  // sent to in this run. A lost notification is caught here, every 15 minutes.
+  const open = deps.open || mailchimpOpenFor
+  const openIds = deps.saidNoLocations || Object.keys(MAILCHIMP_OPEN_LOCATIONS)
+  for (const id of openIds) {
+    if (deps.onlyLocation && id !== deps.onlyLocation) continue
+    if (!open(id)) continue
+    const loc = await saidNoLocation(db, id)
+    if (!loc) continue
+    report.saidNo![id] = await catchUpSaidNo(loc, { db, fetchImpl: deps.fetchImpl, sleep: deps.sleep, now: deps.now, dryRun: deps.dryRun })
+  }
 
   const { data: due, error: dueErr } = await db.from('mailchimp_changes').select('kind, record_id, changed_at, held_since, held_reason, tries')
     .lte('next_try_at', startIso).order('changed_at', { ascending: true }).limit(DUE_LIMIT)

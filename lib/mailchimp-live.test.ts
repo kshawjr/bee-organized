@@ -362,7 +362,8 @@ describe('who leaves Mailchimp, and who never does', () => {
     world([lead('A', { mailchimp_choice: 'out' })]); mark('lead', 'A')
     const mc = mailchimp()
     await runLiveSync(mc.deps())
-    expect(mc.s.calls).toEqual([])
+    // (FL-136: every run first reads Mailchimp's unsubscribed / cleaned lists — GETs only.)
+    expect(mc.s.calls.filter((c) => !/\/members\?status=(unsubscribed|cleaned)&since_last_changed=/.test(c.url))).toEqual([])
     expect(T.mailchimp_changes).toEqual([])
   })
   it('a Junk Lead or duplicate card, still in the Inbox, said no, or no email: never added', async () => {
