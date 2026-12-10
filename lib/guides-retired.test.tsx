@@ -57,6 +57,7 @@ import screenMap from '@/docs/screen-map.json'
 import { withoutPartnerEmailsSlice3 } from '@/lib/network/partner-emails-hub-footprint'
 
 const root0 = process.cwd()
+import { withoutHubPageClosedStatus } from '@/lib/location-closed-status-hub-footprint'
 const read = (f: string) => readFileSync(join(root0, f), 'utf8')
 const atHead = (f: string) => execSync(`git show 722aaa0:${f}`, { cwd: root0, maxBuffer: 64 * 1024 * 1024 }).toString()
 const HUB = read('components/BeeHub.jsx')
@@ -372,7 +373,10 @@ describe('the slides stay as rows', () => {
   })
 
   it('the page load that reads the rows, and the record of both tables’ columns, are byte-for-byte what they were', () => {
-    expect(read('app/_hub-page.tsx'), 'app/_hub-page.tsx').toBe(atHead('app/_hub-page.tsx'))
+    // FL-282 (2026-12-09) changed one thing in this file on purpose — a closed
+    // location's status — and it is taken back out exactly before comparing,
+    // so any other change (the slide reads included) still fails here.
+    expect(withoutHubPageClosedStatus(read('app/_hub-page.tsx')), 'app/_hub-page.tsx').toBe(atHead('app/_hub-page.tsx'))
     // The record of the two slide tables' columns: THEIR two lines, byte for
     // byte. This used to compare the whole snapshot file, so it went red the
     // day any other table was added (client_files, 13 Nov 2026) — the same

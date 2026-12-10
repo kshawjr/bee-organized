@@ -1,51 +1,64 @@
 // lib/location-close.ts
 // ─────────────────────────────────────────────────────────────
-// CLOSE A LOCATION (29 Oct 2026). A franchise shuts down: retire the hive,
-// hand its zips back, and send its clients to Other so a future franchise in
-// that territory can pick them up.
+// CLOSE A LOCATION. A franchise shuts down. THREE STEPS since FL-282 (Kevin,
+// 8 Dec 2026); until then this was one click that sent every client to Other.
+//
+//   1. CLOSE LOCATION (startLocationReview) — records that the review has
+//      started, as close_record.review_started_at (+ who), and NOTHING ELSE.
+//      lifecycle_status is not touched: 'closed' would reroute the zips at
+//      once, and any other value would stop the drips (they send only while
+//      the status is exactly 'active', lib/drip-send-shared). Drips keep
+//      sending, owners keep their logins, zips keep routing, Jobber and Slack
+//      stay connected.
+//   2. THE REVIEW (lib/location-close-review + lib/location-close-batch) —
+//      corporate and admins move the people whose open cards are ALL Request
+//      or Estimate to a location they pick, or close those cards. Nobody else
+//      is reviewed or moved.
+//   3. FINISH CLOSING (finishLocationClose) — what the single click used to
+//      do, MINUS the move to Other: status → closed, drips + stage emails
+//      stopped, zips released, people / Jobber / Slack / Gmail off, seats
+//      ended, Stripe cancelled — PLUS Bee Hub's own Mailchimp access cleared
+//      (refused while any Mailchimp change for the location is still waiting).
+//
+// WHO STAYS (Kevin, 8 Dec 2026). Everyone not moved in the review stays with
+// the closed location as history: past clients, nurturing, closed lost,
+// no-contact, the Network & Partners list, and every live job (Job in
+// Progress, Final Processing) — the departing owner finishes and invoices
+// those. Finish closing moves NOBODY. Its Mailchimp audience stays the
+// departing owner's: Bee Hub only clears its own access, never the audience.
 //
 // NOT A DELETE. A delete is impossible (six tables refuse it: leads,
 // engagements, touchpoints, lead_notes, lead_contacts → NO ACTION;
 // email_accounts → RESTRICT) and, if forced, destructive: twelve tables are
 // ON DELETE CASCADE, billing_invoices and subscription_seats among them — the
-// record of what the franchisee was billed and paid. Closing deletes nothing
+// record of what the franchisee was billed and paid. Finishing deletes nothing
 // but the location's own location_zips rows (the territory), and those are
 // copied onto close_record first.
 //
-// Kevin's decisions, not to be re-opened here:
-//   · its clients go to Other (loc_other), not to a neighbour, not frozen
-//   · nothing is deleted, and closing is reversible (reopenLocation)
-//
-// THE TRAP: one location is referenced FOUR ways, not three. LOCATION_REFERENCES
-// below is every column in the database that points at a location, checked
-// against production on 29 Oct 2026, with what close does to each:
+// One location is referenced FOUR ways. LOCATION_REFERENCES below is every
+// column in the database that points at a location, checked against
+// production on 29 Oct 2026, with what Finish closing does to each:
 //   · text holding the SLUG ('loc_kc')        — leads, quotes, jobs, …
 //   · uuid                                     — engagements, touchpoints, …
 //   · text holding the UUID (no FK, no type)   — hub_users, notification
-//     externals/prefs, project-type senders. hub_users.location_id is NOT the
-//     slug: 60 of 60 rows hold the uuid as text.
-// leads carries two (slug + uuid). They are moved in ONE update statement, so
-// a lead can never be half-moved; preflight refuses to start if any lead is
-// already diverged.
+//     externals/prefs, project-type senders.
 //
-// DRY RUN FIRST. planLocationClose reads and counts exactly what closeLocation
-// would write, through the same filters (stepQueries), so the two cannot
-// disagree. closeLocation re-runs the plan as its preflight and refuses on any
-// blocker. It is safe to run again on a closed location: every step is "the
-// rows still pointing at the closed location", so a second run finishes what
-// a failed first run left, and touches nothing the first one finished.
+// DRY RUN FIRST. planLocationClose reads and counts exactly what
+// finishLocationClose would write, through the same filters (stepQueries), so
+// the two cannot disagree. finishLocationClose re-runs the plan as its
+// preflight and refuses on any blocker. It is safe to run again on a closed
+// location: every step is "the rows still pointing at the closed location".
 //
 // ORDER IS LOAD-BEARING:
-//   1. status → closed FIRST, so intake stops routing to it (zip routing
-//      already sends anything not active/onboarding to Other as 'not_live';
-//      intake's no-zip path checks 'closed' itself)
-//   2. stop drips + cancel stage emails BEFORE the move: both are found
-//      through the lead's location, which the move changes. Failure here
-//      aborts before a single client moves.
-//   3. release zips, 4. move clients, 5. people, 6. Jobber/Slack, 7. billing
+//   1. status → closed FIRST, so intake stops routing to it
+//   2. stop drips + cancel stage emails (found through the lead's location)
+//   3. release zips, 4. people, 5. Jobber/Slack, 6. Mailchimp, 7. billing
 // ─────────────────────────────────────────────────────────────
 
 import { isSuperAdmin } from '@/lib/auth'
+import { loadReviewList } from '@/lib/location-close-review'
+import { readMailchimpAccess, clearMailchimpAccess, type MailchimpCopy } from '@/lib/location-close-mailchimp'
+export type { MailchimpCopy } from '@/lib/location-close-mailchimp'
 
 export const CLOSED_LIFECYCLE = 'closed'
 export const OTHER_SLUG = 'loc_other'
@@ -65,14 +78,13 @@ export function isClosedLocation(lifecycleStatus: string | null | undefined): bo
 //   uuid_text  text holding locations.id — no FK, nothing protects it
 export type RefForm = 'slug' | 'uuid' | 'uuid_text'
 
-// What close does to the rows that point at the closing location.
-//   move     → re-pointed at Other (client data)
+// What Finish closing does to the rows that point at the closing location.
 //   release  → deleted (the territory only; copied to close_record first)
 //   disable  → rows kept, switched off (people, invites, Gmail sync)
 //   end      → rows kept, marked ended (seats)
 //   keep     → untouched: the location's own setup, kept for a reopen
 //   history  → untouched: logs and money records, never rewritten
-export type CloseAction = 'move' | 'release' | 'disable' | 'end' | 'keep' | 'history'
+export type CloseAction = 'release' | 'disable' | 'end' | 'keep' | 'history'
 
 // The FK's ON DELETE rule in production, or 'none' (no FK at all).
 export type FkRule = 'cascade' | 'no_action' | 'restrict' | 'set_null' | 'none'
@@ -87,21 +99,22 @@ export type LocationRef = {
 }
 
 export const LOCATION_REFERENCES: readonly LocationRef[] = [
-  // ── client data → Other ──
-  { table: 'leads', column: 'location_id', form: 'slug', fk: 'none', action: 'move', why: 'the client; moved in the same statement as location_uuid' },
-  { table: 'leads', column: 'location_uuid', form: 'uuid', fk: 'no_action', action: 'move', why: 'the client; moved in the same statement as location_id' },
-  { table: 'engagements', column: 'location_uuid', form: 'uuid', fk: 'no_action', action: 'move', why: 'the client\'s work and its totals' },
-  { table: 'touchpoints', column: 'location_uuid', form: 'uuid', fk: 'no_action', action: 'move', why: 'timeline; corporate\'s per-location load reads it by location' },
-  { table: 'lead_notes', column: 'location_uuid', form: 'uuid', fk: 'no_action', action: 'move', why: 'notes; read by location' },
-  { table: 'lead_contacts', column: 'location_uuid', form: 'uuid', fk: 'no_action', action: 'move', why: 'extra contacts; read by location' },
-  { table: 'quotes', column: 'location_id', form: 'slug', fk: 'none', action: 'move', why: 'Jobber record; read by slug' },
-  { table: 'jobs', column: 'location_id', form: 'slug', fk: 'none', action: 'move', why: 'Jobber record; read by slug' },
-  { table: 'invoices', column: 'location_id', form: 'slug', fk: 'none', action: 'move', why: 'Jobber record; read by slug' },
-  { table: 'payments', column: 'location_id', form: 'slug', fk: 'none', action: 'move', why: 'Jobber record (0 rows today)' },
-  { table: 'service_requests', column: 'location_id', form: 'slug', fk: 'none', action: 'move', why: 'Jobber record; read by slug' },
-  { table: 'assessments', column: 'location_id', form: 'slug', fk: 'none', action: 'move', why: 'Jobber record; read by slug' },
-  { table: 'job_visits', column: 'location_id', form: 'slug', fk: 'none', action: 'move', why: 'Jobber record (0 rows today)' },
-  { table: 'notes', column: 'location_id', form: 'slug', fk: 'none', action: 'move', why: 'Jobber notes (0 rows today)' },
+  // ── client data: stays as history (Kevin, 8 Dec 2026). Only the review moves
+  //    anyone, one person at a time (lib/location-close-batch). ──
+  { table: 'leads', column: 'location_id', form: 'slug', fk: 'none', action: 'history', why: 'the client; moved in the same statement as location_uuid' },
+  { table: 'leads', column: 'location_uuid', form: 'uuid', fk: 'no_action', action: 'history', why: 'the client; moved in the same statement as location_id' },
+  { table: 'engagements', column: 'location_uuid', form: 'uuid', fk: 'no_action', action: 'history', why: 'the client\'s work and its totals' },
+  { table: 'touchpoints', column: 'location_uuid', form: 'uuid', fk: 'no_action', action: 'history', why: 'timeline; corporate\'s per-location load reads it by location' },
+  { table: 'lead_notes', column: 'location_uuid', form: 'uuid', fk: 'no_action', action: 'history', why: 'notes; read by location' },
+  { table: 'lead_contacts', column: 'location_uuid', form: 'uuid', fk: 'no_action', action: 'history', why: 'extra contacts; read by location' },
+  { table: 'quotes', column: 'location_id', form: 'slug', fk: 'none', action: 'history', why: 'Jobber record; read by slug' },
+  { table: 'jobs', column: 'location_id', form: 'slug', fk: 'none', action: 'history', why: 'Jobber record; read by slug' },
+  { table: 'invoices', column: 'location_id', form: 'slug', fk: 'none', action: 'history', why: 'Jobber record; read by slug' },
+  { table: 'payments', column: 'location_id', form: 'slug', fk: 'none', action: 'history', why: 'Jobber record (0 rows today)' },
+  { table: 'service_requests', column: 'location_id', form: 'slug', fk: 'none', action: 'history', why: 'Jobber record; read by slug' },
+  { table: 'assessments', column: 'location_id', form: 'slug', fk: 'none', action: 'history', why: 'Jobber record; read by slug' },
+  { table: 'job_visits', column: 'location_id', form: 'slug', fk: 'none', action: 'history', why: 'Jobber record (0 rows today)' },
+  { table: 'notes', column: 'location_id', form: 'slug', fk: 'none', action: 'history', why: 'Jobber notes (0 rows today)' },
 
   // ── territory ──
   { table: 'location_zips', column: 'location_uuid', form: 'uuid', fk: 'cascade', action: 'release', why: 'a zip with no row routes to Other; the list is copied to close_record first' },
@@ -144,25 +157,23 @@ export const LOCATION_REFERENCES: readonly LocationRef[] = [
   { table: 'jobber_oauth_states', column: 'location_id', form: 'slug', fk: 'none', action: 'history', why: 'short-lived OAuth handshakes' },
 ]
 
-// Tables with NO location column that still hang off a client. They follow
-// the lead by lead_id, so the move needs nothing from them — except the two
-// that send email, which are stopped before the move.
+
+// Tables with NO location column that still hang off a client. Finish closing
+// moves nobody, so they stay with their client — except the two that send
+// email, which are stopped.
 export const LEAD_KEYED_TABLES: readonly { table: string; on_close: string }[] = [
   { table: 'lead_drip_progress', on_close: "live rows stopped (stopped_at; stopped_reason 'location_closed')" },
   { table: 'scheduled_stage_emails', on_close: "unsent rows cancelled (cancelled_at; cancelled_reason 'location_closed')" },
-  { table: 'lead_assignees', on_close: 'kept: the closed location\'s people stay named on the client, as on a reopen' },
+  { table: 'lead_assignees', on_close: 'kept' },
   { table: 'lead_tags', on_close: 'kept' },
   { table: 'email_threads', on_close: 'kept' },
 ]
 
-// 'location_closed' (Kevin, 29 Oct 2026). No existing reason fitted: each is
-// about the CLIENT (stage_changed, junk, closed_lost, opted_out …) and would
-// lie. Nothing branches on stopped_reason / cancelled_reason. The client's
-// Preferences block shows its generic copy for a value it has no words for;
-// the legacy drip panel prints the raw word. stopped_at / cancelled_at equal
-// close_record.closed_at.
+// 'location_closed' (Kevin, 29 Oct 2026). Nothing branches on stopped_reason /
+// cancelled_reason. stopped_at / cancelled_at equal close_record.closed_at.
 export const DRIP_STOP_REASON = 'location_closed'
 export const STAGE_CANCEL_REASON = 'location_closed'
+
 
 // ── Types ─────────────────────────────────────────────────────
 
@@ -180,14 +191,22 @@ export type CloseLocationRow = {
   close_record: CloseRecord | null
 }
 
+
 export type CloseRecord = {
-  closed_at: string
-  closed_by: string
-  from_status: string | null
-  notifications_live: boolean | null
-  jobber_account_id: string | null
-  stripe_subscription_id: string | null
-  released_zips: string[]
+  // Step 1 — Close location. On a location that was closed and reopened
+  // before, the earlier record is kept under `earlier`.
+  review_started_at?: string
+  review_started_by?: string
+  earlier?: CloseRecord | null
+  // Step 3 — Finish closing.
+  closed_at?: string
+  closed_by?: string
+  from_status?: string | null
+  notifications_live?: boolean | null
+  jobber_account_id?: string | null
+  stripe_subscription_id?: string | null
+  released_zips?: string[]
+  mailchimp?: MailchimpCopy | null
   counts?: CloseCounts
   stripe?: string
   reopened_at?: string | null
@@ -196,24 +215,36 @@ export type CloseRecord = {
 
 export type CloseCounts = {
   zips_released: number
-  moved: Record<string, number>
   drips_stopped: number
   stage_emails_cancelled: number
   users_disabled: number
   invites_expired: number
   gmail_accounts_paused: number
   seats_ended: number
+  mailchimp_cleared: number
+}
+
+export type MailchimpWaiting = {
+  // false when the live sync's queue table does not exist yet (its migration
+  // has not run): then nothing can be waiting.
+  queue_installed: boolean
+  waiting: number
 }
 
 export type ClosePlan = {
   location: { id: string; name: string; slug: string; lifecycle_status: string | null }
   already_closed: boolean
+  review_started_at: string | null
   blockers: string[]
   counts: CloseCounts
   // Facts for the person deciding, none of which is written:
   facts: {
     released_zips: string[]
-    leads_joining_other_queue: number   // active (not junk, not archived) → Leslie's "Not yet routed"
+    people_staying: number            // every lead still at the location — all of them stay
+    review_list_left: number          // Request/Estimate-only people not yet moved or closed
+    live_job_people: number           // pinned to the departing owner by a live job
+    mailchimp_access: boolean
+    mailchimp: MailchimpWaiting
     billing_invoices_kept: number
     seats_kept_total: number
     stripe_subscription_id: string | null
@@ -241,13 +272,13 @@ const PAGE = 1000
 function emptyCounts(): CloseCounts {
   return {
     zips_released: 0,
-    moved: {},
     drips_stopped: 0,
     stage_emails_cancelled: 0,
     users_disabled: 0,
     invites_expired: 0,
     gmail_accounts_paused: 0,
     seats_ended: 0,
+    mailchimp_cleared: 0,
   }
 }
 
@@ -256,19 +287,10 @@ export function refValue(form: RefForm, loc: { id: string; location_id: string }
   return form === 'slug' ? loc.location_id : loc.id
 }
 
-// The tables whose rows move, grouped so a table with two location columns
-// (leads) moves both in ONE statement. The first column is the filter.
-export function moveGroups(): { table: string; refs: LocationRef[] }[] {
-  const groups = new Map<string, LocationRef[]>()
-  for (const r of LOCATION_REFERENCES) {
-    if (r.action !== 'move') continue
-    groups.set(r.table, [...(groups.get(r.table) || []), r])
-  }
-  // Children first, leads last: if a run stops part-way the client is still
-  // findable at the closed location, and a re-run picks the rest up.
-  return Array.from(groups.entries())
-    .map(([table, refs]) => ({ table, refs }))
-    .sort((a, b) => (a.table === 'leads' ? 1 : 0) - (b.table === 'leads' ? 1 : 0))
+// Is a review under way: Close location pressed, Finish closing not yet.
+export function reviewIsOpen(loc: { lifecycle_status: string | null; close_record: CloseRecord | null }): boolean {
+  const rec = loc.close_record
+  return !isClosedLocation(loc.lifecycle_status) && !!rec?.review_started_at && !rec?.closed_at
 }
 
 async function countRows(q: any): Promise<number> {
@@ -298,13 +320,69 @@ function chunks<T>(xs: T[], n: number): T[][] {
   return out
 }
 
+// A table that is not there: the live Mailchimp sync's migration has not run.
+// PostgREST says PGRST205 ("Could not find the table"); Postgres says 42P01.
+function tableMissing(error: any): boolean {
+  const code = String(error?.code || '')
+  return code === 'PGRST205' || code === '42P01' || /could not find the table|does not exist/i.test(String(error?.message || ''))
+}
+
+// How many Mailchimp changes for this location are still waiting to be sent
+// (migrations/mailchimp_live_sync.sql, on branch nurturing-mailchimp-live).
+// A change belongs to the location when its record is there now, OR Bee Hub
+// last sent it to this location's audience (a moved person's archive). Throws
+// on a read that fails for any reason but a missing table — the caller turns
+// that into a blocker, never a guess that nothing is waiting.
+export async function mailchimpWaitingAt(db: Db, loc: { id: string }): Promise<MailchimpWaiting> {
+  const due: { kind: string; record_id: string }[] = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await db
+      .from('mailchimp_changes')
+      .select('kind, record_id')
+      .order('record_id', { ascending: true })
+      .range(from, from + PAGE - 1)
+    if (error) {
+      if (tableMissing(error)) return { queue_installed: false, waiting: 0 }
+      throw new Error(`mailchimp_changes read failed: ${error.message}`)
+    }
+    due.push(...((data || []) as any[]))
+    if (!data || data.length < PAGE) break
+  }
+  if (due.length === 0) return { queue_installed: true, waiting: 0 }
+
+  const mine = new Set<string>()
+  const key = (kind: string, id: string) => `${kind}:${id}`
+  const leadIds = due.filter((d) => d.kind === 'lead').map((d) => d.record_id)
+  const partnerIds = due.filter((d) => d.kind === 'partner').map((d) => d.record_id)
+  for (const part of chunks(leadIds, ID_CHUNK)) {
+    const { data, error } = await db.from('leads').select('id').in('id', part).eq('location_uuid', loc.id)
+    if (error) throw new Error(`leads read failed: ${error.message}`)
+    for (const r of (data || []) as any[]) mine.add(key('lead', r.id))
+  }
+  for (const part of chunks(partnerIds, ID_CHUNK)) {
+    const { data, error } = await db.from('partners').select('id').in('id', part).eq('location_id', loc.id)
+    if (error) throw new Error(`partners read failed: ${error.message}`)
+    for (const r of (data || []) as any[]) mine.add(key('partner', r.id))
+  }
+  const keys = due.map((d) => key(d.kind, d.record_id))
+  for (const part of chunks(keys, ID_CHUNK)) {
+    const { data, error } = await db.from('mailchimp_sent').select('records').eq('location_id', loc.id).overlaps('records', part)
+    if (error) {
+      if (tableMissing(error)) break
+      throw new Error(`mailchimp_sent read failed: ${error.message}`)
+    }
+    const wanted = new Set(part)
+    for (const r of (data || []) as any[]) for (const k of r.records || []) if (wanted.has(k)) mine.add(k)
+  }
+  return { queue_installed: true, waiting: mine.size }
+}
+
 // ── The steps' filters — shared by the dry run and the real run ──
 // Each takes a query builder already pointed at the table (a count-select in
 // the dry run, an update in the real run) and adds the SAME filters.
 
 export const stepQueries = {
   zips: (q: any, loc: CloseLocationRow) => q.eq('location_uuid', loc.id),
-  move: (q: any, ref: LocationRef, loc: CloseLocationRow) => q.eq(ref.column, refValue(ref.form, loc)),
   drips: (q: any, leadIds: string[]) =>
     q.in('lead_id', leadIds).is('stopped_at', null).is('completed_at', null),
   stageEmails: (q: any, leadIds: string[]) =>
@@ -316,7 +394,7 @@ export const stepQueries = {
   seats: (q: any, loc: CloseLocationRow) => q.eq('location_id', loc.id).eq('status', 'active'),
 }
 
-async function readLocation(db: Db, locationId: string): Promise<CloseLocationRow | null> {
+export async function readLocation(db: Db, locationId: string): Promise<CloseLocationRow | null> {
   const { data, error } = await db.from('locations').select(LOCATION_COLS).eq('id', locationId).maybeSingle()
   if (error) throw new Error(`location read failed: ${error.message}`)
   return (data as CloseLocationRow) ?? null
@@ -328,36 +406,58 @@ async function readOther(db: Db): Promise<{ id: string; location_id: string } | 
   return (data as any) ?? null
 }
 
-// Unique indexes that include location_id: moving a row whose Jobber id
-// already sits at Other would fail mid-run. Counted up front instead.
-const JOBBER_UNIQUE: { table: string; column: string; partial?: boolean }[] = [
-  { table: 'leads', column: 'jobber_client_id', partial: true },
-  { table: 'quotes', column: 'jobber_quote_id' },
-  { table: 'jobs', column: 'jobber_job_id' },
-  { table: 'invoices', column: 'jobber_invoice_id' },
-  { table: 'service_requests', column: 'jobber_request_id' },
-]
+// ── Step 1: Close location (start the review) ─────────────────
 
-async function readColumnValues(db: Db, table: string, column: string, slug: string): Promise<string[]> {
-  const out: string[] = []
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await db
-      .from(table)
-      .select(column)
-      .eq('location_id', slug)
-      .not(column, 'is', null)
-      .order(column, { ascending: true })
-      .range(from, from + PAGE - 1)
-    if (error) throw new Error(`${table}.${column} read failed: ${error.message}`)
-    out.push(...(data || []).map((r: any) => String(r[column])))
-    if (!data || data.length < PAGE) return out
+export type StepResult = { status: number; body: Record<string, any> }
+
+// Writes ONE thing: close_record gains review_started_at (and who pressed it).
+// Nothing else on the location, and no other table, is touched.
+export async function startLocationReview(
+  db: Db,
+  args: { locationId: string; actor: { hubUserId: string; role: string } },
+  deps: { now?: () => string } = {},
+): Promise<StepResult> {
+  const gate = checkCloseGate(args.actor.role)
+  if (gate) return { status: gate.status, body: { mode: 'start_review', error: gate.error } }
+  const nowIso = (deps.now ?? (() => new Date().toISOString()))()
+  const loc = await readLocation(db, args.locationId)
+  if (!loc) return { status: 404, body: { mode: 'start_review', error: 'location_not_found' } }
+  if (loc.location_id === OTHER_SLUG) return { status: 409, body: { mode: 'start_review', error: 'other_cannot_close' } }
+  if (isClosedLocation(loc.lifecycle_status)) return { status: 409, body: { mode: 'start_review', error: 'already_closed' } }
+  if (reviewIsOpen(loc)) {
+    return { status: 200, body: { mode: 'start_review', already_started: true, review_started_at: loc.close_record!.review_started_at } }
   }
+  const prior = loc.close_record
+  const record: CloseRecord = {
+    review_started_at: nowIso,
+    review_started_by: args.actor.hubUserId,
+    ...(prior ? { earlier: prior } : {}),
+  }
+  const { error } = await db.from('locations').update({ close_record: record }).eq('id', loc.id)
+  if (error) return { status: 500, body: { mode: 'start_review', error: 'write_failed', detail: error.message } }
+  return { status: 200, body: { mode: 'start_review', review_started_at: nowIso } }
 }
 
-// ── Dry run ───────────────────────────────────────────────────
+// Undo step 1 before Finish closing: close_record goes back to what it was.
+// People already moved in the review stay where they were moved.
+export async function stopLocationReview(
+  db: Db,
+  args: { locationId: string; actor: { hubUserId: string; role: string } },
+): Promise<StepResult> {
+  const gate = checkCloseGate(args.actor.role)
+  if (gate) return { status: gate.status, body: { mode: 'stop_review', error: gate.error } }
+  const loc = await readLocation(db, args.locationId)
+  if (!loc) return { status: 404, body: { mode: 'stop_review', error: 'location_not_found' } }
+  if (!reviewIsOpen(loc)) return { status: 409, body: { mode: 'stop_review', error: 'no_review_open' } }
+  const { error } = await db.from('locations').update({ close_record: loc.close_record!.earlier ?? null }).eq('id', loc.id)
+  if (error) return { status: 500, body: { mode: 'stop_review', error: 'write_failed', detail: error.message } }
+  return { status: 200, body: { mode: 'stop_review', stopped: true } }
+}
 
-// Reads only. Every count here is what closeLocation will write, by the same
-// filters. Blockers stop a real close; the dry run still reports them.
+// ── Dry run of Finish closing ─────────────────────────────────
+
+// Reads only. Every count here is what finishLocationClose will write, by the
+// same filters. Blockers stop a real finish; the dry run still reports them.
 export async function planLocationClose(db: Db, locationId: string, deps: CloseDeps = {}): Promise<ClosePlan | null> {
   const nowIso = (deps.now ?? (() => new Date().toISOString()))()
   const loc = await readLocation(db, locationId)
@@ -365,11 +465,16 @@ export async function planLocationClose(db: Db, locationId: string, deps: CloseD
 
   const blockers: string[] = []
   const counts = emptyCounts()
+  const alreadyClosed = isClosedLocation(loc.lifecycle_status)
 
-  if (loc.location_id === OTHER_SLUG) blockers.push('Other cannot be closed: it is where closed clients go.')
+  if (loc.location_id === OTHER_SLUG) blockers.push('Other cannot be closed: it is where unrouted leads wait.')
   const other = await readOther(db)
   if (!other) blockers.push('Other (loc_other) was not found.')
   else if (other.id !== OTHER_UUID) blockers.push(`Other's id is ${other.id}, expected ${OTHER_UUID}.`)
+
+  if (!alreadyClosed && !reviewIsOpen(loc)) {
+    blockers.push('Press Close location first: the review of open requests and estimates has not started.')
+  }
 
   // A running Jobber import would keep writing clients to the closed slug.
   const running = await countRows(
@@ -377,8 +482,8 @@ export async function planLocationClose(db: Db, locationId: string, deps: CloseD
   )
   if (running > 0) blockers.push(`A Jobber import is running for this location (${running}). Wait for it to finish.`)
 
-  // A lead whose two columns already disagree is half-moved; the close would
-  // move one half. Refuse and say how many.
+  // A lead whose two columns disagree would have its drips missed (they are
+  // found by location_uuid). Refuse and say how many.
   const slugOnly = await countRows(
     db.from('leads').select('*', { count: 'exact', head: true }).eq('location_id', loc.location_id).neq('location_uuid', loc.id),
   )
@@ -386,21 +491,28 @@ export async function planLocationClose(db: Db, locationId: string, deps: CloseD
     db.from('leads').select('*', { count: 'exact', head: true }).eq('location_uuid', loc.id).neq('location_id', loc.location_id),
   )
   if (slugOnly + uuidOnly > 0) {
-    blockers.push(`${slugOnly + uuidOnly} client(s) already point here in one column but not the other. Fix those first.`)
+    blockers.push(`${slugOnly + uuidOnly} client(s) point here in one column but not the other. Fix those first.`)
   }
 
-  if (other && loc.location_id !== OTHER_SLUG) {
-    for (const u of JOBBER_UNIQUE) {
-      const mine = await readColumnValues(db, u.table, u.column, loc.location_id)
-      let clash = 0
-      for (const part of chunks(mine, ID_CHUNK)) {
-        clash += await countRows(
-          db.from(u.table).select('*', { count: 'exact', head: true }).eq('location_id', OTHER_SLUG).in(u.column, part),
-        )
-      }
-      if (clash > 0) blockers.push(`${clash} ${u.table} row(s) share a Jobber id with a row already at Other; the move would fail.`)
-    }
+  // Mailchimp: refuse while anything for this location is still waiting to
+  // be sent — clearing the token first would strand those changes, retried
+  // for ever against a connection that is gone.
+  let mailchimp: MailchimpWaiting = { queue_installed: false, waiting: 0 }
+  try {
+    mailchimp = await mailchimpWaitingAt(db, loc)
+  } catch (err: any) {
+    blockers.push(`Couldn't check Mailchimp's waiting list (${err?.message || err}). Try again.`)
   }
+  if (mailchimp.waiting > 0) {
+    blockers.push(`${mailchimp.waiting} Mailchimp change(s) for this location are still waiting to be sent. Wait for the next Mailchimp run (every 15 minutes), then finish.`)
+  }
+  let mcConnected = false
+  try {
+    mcConnected = (await readMailchimpAccess(db, loc.id)).has_access
+  } catch (err: any) {
+    blockers.push(`Couldn't read the Mailchimp connection (${err?.message || err}). Try again.`)
+  }
+  counts.mailchimp_cleared = mcConnected ? 1 : 0
 
   // Territory
   const { data: zipRows, error: zipErr } = await stepQueries.zips(db.from('location_zips').select('zip'), loc)
@@ -408,19 +520,11 @@ export async function planLocationClose(db: Db, locationId: string, deps: CloseD
   const releasedZips = Array.from(new Set(((zipRows || []) as any[]).map((r) => String(r.zip)))).sort()
   counts.zips_released = (zipRows || []).length
 
-  // Clients
-  for (const g of moveGroups()) {
-    counts.moved[g.table] = await countRows(
-      stepQueries.move(db.from(g.table).select('*', { count: 'exact', head: true }), g.refs[0], loc),
-    )
-  }
-  const leadsJoiningQueue = await countRows(
-    db.from('leads').select('*', { count: 'exact', head: true })
-      .eq('location_uuid', loc.id).not('is_junk', 'is', true).is('archived_at', null),
-  )
+  // Who stays (everyone), and what the review has left.
+  const leadIds = await leadIdsAt(db, loc)
+  const review = await loadReviewList(db, loc)
 
   // Sends, through the lead
-  const leadIds = await leadIdsAt(db, loc)
   for (const part of chunks(leadIds, ID_CHUNK)) {
     counts.drips_stopped += await countRows(
       stepQueries.drips(db.from('lead_drip_progress').select('*', { count: 'exact', head: true }), part),
@@ -442,12 +546,17 @@ export async function planLocationClose(db: Db, locationId: string, deps: CloseD
 
   return {
     location: { id: loc.id, name: loc.name, slug: loc.location_id, lifecycle_status: loc.lifecycle_status },
-    already_closed: isClosedLocation(loc.lifecycle_status),
+    already_closed: alreadyClosed,
+    review_started_at: loc.close_record?.review_started_at ?? null,
     blockers,
     counts,
     facts: {
       released_zips: releasedZips,
-      leads_joining_other_queue: leadsJoiningQueue,
+      people_staying: leadIds.length,
+      review_list_left: review.people.length,
+      live_job_people: review.live_job_people,
+      mailchimp_access: mcConnected,
+      mailchimp,
       billing_invoices_kept: invoicesKept,
       seats_kept_total: seatsTotal,
       stripe_subscription_id: loc.stripe_subscription_id,
@@ -471,12 +580,12 @@ export function checkCloseGate(role: string | null | undefined): CloseGateReject
   return null
 }
 
-// ── The real run ──────────────────────────────────────────────
+// ── Step 3: Finish closing ────────────────────────────────────
 
 export type CloseResult = {
   status: number
   body: {
-    mode: 'dry_run' | 'close'
+    mode: 'dry_run' | 'finish'
     plan?: ClosePlan
     done?: CloseCounts
     stripe?: string
@@ -486,12 +595,12 @@ export type CloseResult = {
   }
 }
 
-export async function closeLocation(
+export async function finishLocationClose(
   db: Db,
   args: { locationId: string; actor: { hubUserId: string; role: string }; confirmName?: unknown; dryRun: boolean },
   deps: CloseDeps = {},
 ): Promise<CloseResult> {
-  const mode = args.dryRun ? 'dry_run' : 'close'
+  const mode = args.dryRun ? 'dry_run' : 'finish'
   const gate = checkCloseGate(args.actor.role)
   if (gate) return { status: gate.status, body: { mode, error: gate.error } }
 
@@ -501,7 +610,7 @@ export async function closeLocation(
   if (args.dryRun) return { status: 200, body: { mode, plan } }
 
   if (!confirmationMatches(args.confirmName, plan.location.name)) {
-    return { status: 400, body: { mode, plan, error: 'confirmation_mismatch', detail: `Type the location's name, "${plan.location.name}", to close it.` } }
+    return { status: 400, body: { mode, plan, error: 'confirmation_mismatch', detail: `Type the location's name, "${plan.location.name}", to finish closing it.` } }
   }
   if (plan.blockers.length) return { status: 409, body: { mode, plan, error: 'blocked' } }
 
@@ -510,11 +619,15 @@ export async function closeLocation(
   const done = emptyCounts()
 
   // 1. Status first. A re-run keeps the first run's record (its closed_at is
-  //    what reopen matches users by) and only adds zips it hadn't seen.
-  const prior = loc.close_record && isClosedLocation(loc.lifecycle_status) ? loc.close_record : null
+  //    what reopen matches users by) and only adds zips it hadn't seen. A
+  //    first run keeps the review's start (and any earlier record) and adds
+  //    the close to it.
+  const rec = loc.close_record
+  const prior = rec?.closed_at && isClosedLocation(loc.lifecycle_status) ? rec : null
   const record: CloseRecord = prior
     ? { ...prior, released_zips: Array.from(new Set([...(prior.released_zips || []), ...plan.facts.released_zips])).sort() }
     : {
+        ...(rec || {}),
         closed_at: nowIso,
         closed_by: args.actor.hubUserId,
         from_status: loc.lifecycle_status,
@@ -525,7 +638,7 @@ export async function closeLocation(
         reopened_at: null,
         reopened_by: null,
       }
-  const closedAt = record.closed_at
+  const closedAt = record.closed_at!
   {
     const { error } = await db
       .from('locations')
@@ -534,7 +647,8 @@ export async function closeLocation(
     if (error) return { status: 500, body: { mode, plan, error: 'status_write_failed', detail: error.message } }
   }
 
-  // 2. Stop what sends, BEFORE the move (found through the lead's location).
+  // 2. Stop what sends: every drip and stage email for everyone still here.
+  //    Nobody is moved — they stay as the location's history, and quiet.
   try {
     const leadIds = await leadIdsAt(db, loc)
     for (const part of chunks(leadIds, ID_CHUNK)) {
@@ -552,28 +666,18 @@ export async function closeLocation(
       done.stage_emails_cancelled += s.count ?? 0
     }
   } catch (err: any) {
-    return { status: 500, body: { mode, plan, done, error: 'stop_sends_failed', detail: `${err?.message || err} — no client was moved. Run the close again.` } }
+    return { status: 500, body: { mode, plan, done, error: 'stop_sends_failed', detail: `${err?.message || err} — run Finish closing again.` } }
   }
 
-  // 3. Territory.
+  // 3. Territory. A freed zip routes new leads to Other until another
+  //    location claims it (lib/zip-routing: no row → Other).
   {
     const { count, error } = await stepQueries.zips(db.from('location_zips').delete({ count: 'exact' }), loc)
     if (error) return { status: 500, body: { mode, plan, done, error: 'zip_release_failed', detail: error.message } }
     done.zips_released = count ?? 0
   }
 
-  // 4. Clients → Other, every reference style, one statement per table.
-  for (const g of moveGroups()) {
-    const patch: Record<string, string> = {}
-    for (const r of g.refs) patch[r.column] = r.form === 'slug' ? OTHER_SLUG : OTHER_UUID
-    const { count, error } = await stepQueries.move(db.from(g.table).update(patch, { count: 'exact' }), g.refs[0], loc)
-    if (error) {
-      return { status: 500, body: { mode, plan, done, error: 'move_failed', detail: `${g.table}: ${error.message} — run the close again to finish.` } }
-    }
-    done.moved[g.table] = count ?? 0
-  }
-
-  // 5. People. Disabled with the close's own timestamp, so reopen re-enables
+  // 4. People. Disabled with the close's own timestamp, so reopen re-enables
   //    exactly these and nobody who was removed for another reason.
   {
     const { data: users, error: readErr } = await stepQueries.users(db.from('hub_users').select('id'), loc)
@@ -608,7 +712,7 @@ export async function closeLocation(
     else done.gmail_accounts_paused = count ?? 0
   }
 
-  // 6. Jobber + Slack. Same columns as lib/jobber-disconnect and
+  // 5. Jobber + Slack. Same columns as lib/jobber-disconnect and
   //    lib/slack-disconnect, plus jobber_account_id: the Jobber webhook finds
   //    its location by that id, so leaving it would keep Jobber's events
   //    landing on a closed hive. It is kept on close_record.
@@ -637,6 +741,35 @@ export async function closeLocation(
       })
       .eq('id', loc.id)
     if (error) warnings.push(`jobber_slack_disconnect_failed: ${error.message}`)
+  }
+
+  // 6. Mailchimp — Bee Hub's own access only. Checked AGAIN right before the
+  //    clear: a change marked since the preflight would be stranded. Then the
+  //    connection is copied (without the token) and cleared. Nothing is sent
+  //    to Mailchimp; the audience stays the departing owner's.
+  let mc: Awaited<ReturnType<typeof readMailchimpAccess>> | null = null
+  try { mc = await readMailchimpAccess(db, loc.id) } catch (err: any) {
+    warnings.push(`mailchimp_not_cleared: ${err?.message || err} — run Finish closing again`)
+  }
+  if (mc?.has_access) {
+    let waiting: MailchimpWaiting | null = null
+    try { waiting = await mailchimpWaitingAt(db, loc) } catch (err: any) {
+      warnings.push(`mailchimp_not_cleared: couldn't check the waiting list (${err?.message || err}) — run Finish closing again`)
+    }
+    if (waiting && waiting.waiting > 0) {
+      warnings.push(`mailchimp_not_cleared: ${waiting.waiting} change(s) still waiting — run Finish closing again after the next Mailchimp run`)
+    } else if (waiting) {
+      // The copy first, so a clear never happens without its record.
+      record.mailchimp = mc.copy(nowIso)
+      const { error: copyErr } = await db.from('locations').update({ close_record: record }).eq('id', loc.id)
+      if (copyErr) {
+        warnings.push(`mailchimp_not_cleared: couldn't keep a copy first (${copyErr.message})`)
+      } else {
+        const out = await clearMailchimpAccess(db, loc.id, nowIso)
+        if (!out.ok) warnings.push(`mailchimp_clear_failed: ${out.error}`)
+        else done.mailchimp_cleared = 1
+      }
+    }
   }
 
   // 7. Billing. Seats are ended, never deleted. billing_invoices is not
@@ -686,12 +819,12 @@ export async function closeLocation(
 // What reopen does: lifecycle back to what it was, notifications_live back,
 // and the people the close disabled re-enabled (and unbanned).
 // What it does NOT do — each is a deliberate, separate step:
-//   · pull clients back from Other (route them one by one, or by hand)
 //   · re-add zips (close_record.released_zips lists them; another franchise
 //     may hold them by now)
-//   · reconnect Jobber or Slack (the owner reconnects; tokens are gone)
+//   · reconnect Jobber, Slack or Mailchimp (the owner reconnects; access is gone)
 //   · restart Stripe or re-add seats (billing is never restarted silently)
 //   · restart drips or stage emails, un-expire invites, resume Gmail sync
+//   · bring back anyone the review moved to another location
 export type ReopenPlan = {
   location: { id: string; name: string; slug: string }
   restore_status: string
@@ -720,9 +853,9 @@ export async function reopenLocation(
   const rec = loc.close_record
   const blockers: string[] = []
   if (!isClosedLocation(loc.lifecycle_status)) blockers.push('This location is not closed.')
-  if (!rec) blockers.push('No close record on this location — it was not closed by Bee Hub.')
+  if (!rec?.closed_at) blockers.push('No close record on this location — it was not closed by Bee Hub.')
 
-  const users = rec
+  const users = rec?.closed_at
     ? await countRows(reopenUsersQuery(db.from('hub_users').select('*', { count: 'exact', head: true }), loc, rec))
     : 0
   const plan: ReopenPlan = {

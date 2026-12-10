@@ -23986,7 +23986,7 @@ export function SettingsScreen({ onStatusChange, selectedLoc=null, initialSectio
             <SUI.Section eyebrow="Location details" title={settings.location.name || 'Your location'}
               right={(()=>{
                 const status = settings.location.crmStatus||'active'
-                return <SUI.Pill data-location-status={status} tone={status==='active' ? 'ok' : status==='inactive' ? 'quiet' : 'warn'}>{status==='active' && <SUI.IconCircleCheck size={12} />}{CRM_STATUS_CONF[status].label}</SUI.Pill>
+                return <SUI.Pill data-location-status={status} tone={status==='active' ? 'ok' : (status==='inactive' || status==='closed') ? 'quiet' : 'warn'}>{status==='active' && <SUI.IconCircleCheck size={12} />}{CRM_STATUS_CONF[status].label}</SUI.Pill>
               })()}>
               <SUI.EditRow label="Location name" value={settings.location.name} onSave={v=>persistLocationField('name','name',v,'location name')} />
               {/* ONE field with a typeahead where there were four rows. Still
@@ -27149,6 +27149,9 @@ const CRM_STATUS_CONF = {
   onboarding: { label:'Onboarding', icon:'🐣', color:'#f59e0b', bg:'rgba(245,158,11,0.08)',  border:'rgba(245,158,11,0.2)'  },
   pastdue:    { label:'Past Due',   icon:'⚠️', color:'#ef4444', bg:'rgba(239,68,68,0.08)',   border:'rgba(239,68,68,0.2)'   },
   inactive:   { label:'Inactive',   icon:'⏸',  color:'#8a9e9a', bg:'rgba(138,158,154,0.08)', border:'rgba(138,158,154,0.2)' },
+  // FL-282: lifecycle_status 'closed', set only by Finish closing (admin sheet
+  // → Close this location). Never picked by hand in the status picker.
+  closed:     { label:'Closed',     icon:'🔒', color:'#54544F', bg:'rgba(84,84,79,0.08)',    border:'rgba(84,84,79,0.25)'   },
 }
 
 function fmtMoney(n) { return '$'+n.toLocaleString() }
@@ -28430,7 +28433,15 @@ export function LocationDetailSheet({ loc, onClose, onStatusChange, onLocationUp
 
           {/* Close this location — super_admin only (the panel returns null for
               anyone else; the routes refuse them too). Dry run first. */}
-          <LocationClosePanel locationId={currentLoc.id} role={role} />
+          <LocationClosePanel locationId={currentLoc.id} role={role}
+            onLifecycleChange={(lifecycle)=>{
+              // Finish closing / Reopen changed lifecycle_status: repaint the
+              // badge and picker now, then repull server data.
+              const nextFields = { lifecycle_status:lifecycle, crmStatus: lifecycle==='closed' ? 'closed' : lifecycle==='onboarding' ? 'onboarding' : 'active' }
+              setCurrentLoc(prev=>({ ...prev, ...nextFields }))
+              onLocationUpdate && onLocationUpdate(currentLoc.id, nextFields)
+              router.refresh()
+            }} />
 
           {/* Owners — up to two claimed owners (primary + co-owner), any
               pending owner invite, and an invite CTA while under the cap.
@@ -28806,14 +28817,26 @@ export function LocationDetailSheet({ loc, onClose, onStatusChange, onLocationUp
           {sheetTab === 'settings' && (
           <div>
             <p style={{ fontSize:'10px', fontWeight:700, color:'#8a9e9a', textTransform:'uppercase', letterSpacing:'0.5px', marginBottom:'6px' }}>Location Status</p>
+            {/* FL-282: Closed lights up for a closed location but is never
+                picked here — only Finish closing closes, only Reopen reopens
+                (both below, in Close this location). While closed, the other
+                choices are locked too. */}
             <div style={{ display:'flex', gap:'6px' }}>
-              {Object.entries(CRM_STATUS_CONF).map(([key,conf])=>(
-                <button key={key} onClick={()=>changeStatus(key)}
-                  style={{ flex:1, padding:'8px 4px', borderRadius:'8px', cursor:'pointer', border:`1.5px solid ${currentLoc.crmStatus===key?conf.color:'rgba(0,0,0,0.08)'}`, background:currentLoc.crmStatus===key?conf.bg:'white', fontSize:'11px', fontFamily:'inherit', fontWeight:currentLoc.crmStatus===key?700:400, color:currentLoc.crmStatus===key?conf.color:'#8a9e9a', textAlign:'center' }}>
+              {Object.entries(CRM_STATUS_CONF).map(([key,conf])=>{
+                const isClosedLoc = currentLoc.crmStatus==='closed'
+                const locked = key==='closed' || isClosedLoc
+                return (
+                <button key={key} className="bee-small-action" onClick={()=>{ if (!locked) changeStatus(key) }} disabled={locked} aria-pressed={currentLoc.crmStatus===key}
+                  title={key==='closed' ? 'Set by Finish closing in “Close this location”' : isClosedLoc ? 'This location is closed. Reopen it in “Close this location”' : undefined}
+                  style={{ flex:1, minWidth:0, padding:'8px 2px', borderRadius:'8px', cursor:locked?'default':'pointer', border:`1.5px solid ${currentLoc.crmStatus===key?conf.color:'rgba(0,0,0,0.08)'}`, background:currentLoc.crmStatus===key?conf.bg:'white', fontSize:'11px', fontFamily:'inherit', fontWeight:currentLoc.crmStatus===key?700:400, color:currentLoc.crmStatus===key?conf.color:'#8a9e9a', textAlign:'center', opacity:locked&&currentLoc.crmStatus!==key?0.55:1 }}>
                   {conf.icon}<br/>{conf.label}
                 </button>
-              ))}
+                )
+              })}
             </div>
+            {currentLoc.crmStatus==='closed' && (
+              <p style={{ fontSize:'11px', color:'#54544F', marginTop:'6px' }}>Closed by Finish closing. To open it again, use Reopen in Close this location.</p>
+            )}
           </div>
           )}
 
@@ -34037,13 +34060,14 @@ function AdminDashboard({ locations, users, role, onNavigate }) {
     return () => { cancelled = true }
   }, [role])
 
-  const byStatus = { active: 0, onboarding: 0, pastdue: 0, inactive: 0 }
+  const byStatus = { active: 0, onboarding: 0, pastdue: 0, inactive: 0, closed: 0 }
   locations.forEach(l => {
     const s = l.lifecycle_status || l.crmStatus || 'active'
     if (s === 'active') byStatus.active++
     else if (s === 'onboarding') byStatus.onboarding++
     else if (s === 'pastdue' || s === 'past_due') byStatus.pastdue++
     else if (s === 'inactive') byStatus.inactive++
+    else if (s === 'closed') byStatus.closed++
   })
 
   // issue 216 — the keys must be the payment_source values the DATABASE
@@ -34069,12 +34093,13 @@ function AdminDashboard({ locations, users, role, onNavigate }) {
             <span style={{ fontSize:'16px', fontWeight:600, color:'#1a2e2b' }}>Locations Overview</span>
           </div>
           <div style={{ padding:'16px 20px' }}>
-            <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:'8px', marginBottom:'14px' }}>
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:'8px', marginBottom:'14px' }}>
               {[
                 { label:'Active',     value:byStatus.active,     color:'#22c55e', icon:'✅', filter:'active'     },
                 { label:'Onboarding', value:byStatus.onboarding, color:'#f59e0b', icon:'🐣', filter:'onboarding' },
                 { label:'Past Due',   value:byStatus.pastdue,    color:'#ef4444', icon:'⚠️', filter:'pastdue'    },
                 { label:'Inactive',   value:byStatus.inactive,   color:'#8a9e9a', icon:'⏸',  filter:'inactive'   },
+                { label:'Closed',     value:byStatus.closed,     color:'#54544F', icon:'🔒', filter:'closed'     },
               ].map(s => (
                 <button key={s.label} onClick={() => onNavigate('locations', s.filter)} style={{ padding:'12px 8px', background:'#f7f5f0', borderRadius:'12px', border:'1px solid rgba(0,0,0,0.05)', cursor:'pointer', textAlign:'center' }}>
                   <div style={{ fontSize:'18px', marginBottom:'3px' }}>{s.icon}</div>
@@ -35017,6 +35042,7 @@ function AdminScreen({ role, locFilter='all', onViewLocation, locStatuses={}, on
   const onboardingCount = locations.filter(l=>l.crmStatus==='onboarding').length
   const pastDueCount   = locations.filter(l=>l.crmStatus==='pastdue').length
   const inactiveCount  = locations.filter(l=>l.crmStatus==='inactive').length
+  const closedCount    = locations.filter(l=>l.crmStatus==='closed').length
   const jobberConnected = locations.filter(l=>l.jobberConnected).length
 
   return (
@@ -35077,12 +35103,13 @@ function AdminScreen({ role, locFilter='all', onViewLocation, locStatuses={}, on
 
           {/* Summary stats */}
           {adminTab==='locations' && (
-            <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:'6px', marginTop:'12px' }}>
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:'6px', marginTop:'12px' }}>
               {[
                 { icon:'✅', label:'Active',      value:activeCount,     color:'#22c55e' },
                 { icon:'🐣', label:'Onboarding',  value:onboardingCount, color:'#f59e0b' },
                 { icon:'⚠️', label:'Past Due',    value:pastDueCount,    color:'#ef4444' },
                 { icon:'⏸',  label:'Inactive',    value:inactiveCount,   color:'#8a9e9a' },
+                { icon:'🔒', label:'Closed',      value:closedCount,     color:'#54544F' },
               ].map(s=>(
                 <div key={s.label} style={{ padding:'9px 8px', background:'rgba(168,201,196,0.1)', border:'1px solid rgba(168,201,196,0.15)', borderRadius:'10px', textAlign:'center' }}>
                   <p style={{ fontSize:'16px', fontWeight:700, color:s.color, fontFamily:'Georgia,serif', marginBottom:'1px' }}>{s.value}</p>
@@ -37905,6 +37932,7 @@ const allLocs = (initialLocations || ALL_LOCATIONS).filter(l =>
     const onboarding = allLocs.filter(l=>(locStatuses[l.id]||l.crmStatus)==='onboarding')
     const pastdue    = allLocs.filter(l=>(locStatuses[l.id]||l.crmStatus)==='pastdue')
     const inactive   = allLocs.filter(l=>(locStatuses[l.id]||l.crmStatus)==='inactive')
+    const closed     = allLocs.filter(l=>(locStatuses[l.id]||l.crmStatus)==='closed')
 
     const Group = ({label, locs}) => locs.length===0 ? null : (
       <>
@@ -37959,6 +37987,7 @@ const allLocs = (initialLocations || ALL_LOCATIONS).filter(l =>
             <Group label="Past Due" locs={pastdue} />
             <Group label="Onboarding" locs={onboarding} />
             <Group label="Inactive" locs={inactive} />
+            <Group label="Closed" locs={closed} />
             {allLocs.length===0&&<p style={{ padding:'1.5rem', textAlign:'center', color:'#b0c0bc', fontSize:'13px' }}>No locations found</p>}
           </div>
         </div>

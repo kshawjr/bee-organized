@@ -14,6 +14,8 @@
 // [what is there now, what main had].
 // ─────────────────────────────────────────────────────────────
 
+import { withoutLocationClosedStatus } from '@/lib/location-closed-status-hub-footprint'
+
 export const MAILCHIMP_COMING_SOON_HUB_PIECES: [string, string][] = [
  [
   "import MailchimpConnectionScreen from \"@/components/settings/MailchimpConnectionScreen\"\nimport { mailchimpOpenFor } from \"@/lib/mailchimp-rollout\"\n",
@@ -55,7 +57,9 @@ export const MAILCHIMP_COMING_SOON_HUB_PIECES: [string, string][] = [
 
 /** BeeHub.jsx with the Mailchimp "Coming soon" change taken back out. Throws if a piece is missing or doubled. */
 export function withoutMailchimpComingSoon(src: string): string {
-  let s = src
+  // 2026-12-09: the FL-282 Closed status change is taken out first
+  // (lib/location-closed-status-hub-footprint.ts), the same way.
+  let s = withoutLocationClosedStatus(src)
   for (const [piece, back] of MAILCHIMP_COMING_SOON_HUB_PIECES) {
     const n = s.split(piece).length - 1
     if (n !== 1) throw new Error(`BeeHub.jsx: a Mailchimp "Coming soon" piece ${JSON.stringify(piece.slice(0, 60))} appears ${n} times, expected 1`)
