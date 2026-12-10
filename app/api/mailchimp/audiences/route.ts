@@ -27,6 +27,7 @@ import { supabaseService } from '@/lib/supabase-service'
 import { listAudiences } from '@/lib/mailchimp'
 import { resolveMailchimpTarget, targetFailureResponse } from '@/lib/mailchimp-oauth-guard'
 import { saveAudience } from '@/lib/mailchimp-connection-write'
+import { ensureNotification } from '@/lib/mailchimp-notification'
 
 export const runtime = 'nodejs'
 
@@ -129,9 +130,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'save_failed' }, { status: 500 })
   }
 
+  // The audience's notification to Bee Hub — subscribe, unsubscribe AND
+  // cleaned — made now (lib/mailchimp-notification.ts; Kevin, 2026-12-10: a
+  // first connection used to make none). A failure here does not undo the
+  // choice: every 15-minute run makes sure of it again.
+  const notification = await ensureNotification({ id: g.locationUuid, listId: chosen.id, token: g.token, prefix: g.dc })
+  if (!notification.ok) console.error('[mailchimp-audiences] notification not set up:', notification.reason, notification.detail || '')
+
   // Picking an audience does NOT start a sync and does not touch
   // mailchimp_sync_live — it records a choice and nothing else.
   return NextResponse.json({
+    notification: notification.ok ? notification.did : 'not_set_up',
     list_id: chosen.id, list_name: chosen.name,
     changed: saved.changed, progress_reset: saved.progressReset, previous_list_name: saved.previousName,
   })
