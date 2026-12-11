@@ -6,7 +6,7 @@
 // READ-ONLY: this file has no POST, PATCH or DELETE and writes nothing.
 // Everyone the rule calls Nurturing at ONE location, one page at a time.
 //
-// WHO MAY CALL IT: super admins only (lib/network/access.ts), the same gate
+// WHO MAY CALL IT: the Network gate (lib/network/access.ts), the same gate
 // as the new Network list. Everyone else gets 403.
 //
 // THE RULE is lib/network/nurturing.ts; the reads are
@@ -22,7 +22,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
 import { loadCaller } from '@/lib/crm'
-import { maySeeNewNetwork } from '@/lib/network/access'
+import { callerMaySeeNewNetwork } from '@/lib/network/access'
 import { mayReadNetworkLocation } from '@/lib/network/route-access'
 import { isNurtureSort, searchNurture, sortNurture } from '@/lib/network/nurturing'
 import { loadNurturingList, loadNurtureTags, nurtureLocation } from '@/lib/network/nurturing-read'
@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
   const supabase = await createServerSupabaseClient()
   const caller = await loadCaller(supabase)
   if (!caller) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  if (!maySeeNewNetwork(caller.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
+  if (!(await callerMaySeeNewNetwork(caller, supabaseService))) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
 
   const p = request.nextUrl.searchParams
   const locationId = p.get('location_id') || ''

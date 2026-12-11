@@ -121,9 +121,11 @@ describe('what a super admin sees: the real counts', () => {
     expect($('[data-group="partner"] .nw-group-heading')!.getAttribute('aria-expanded')).toBe('false')
     expect($$('[data-group="partner"] [data-row]')).toHaveLength(0)
   })
-  it('says it is a preview only super admins can see', async () => {
+  // 2026-12-11: owners see this screen now; the super-admin preview line is gone.
+  it('says nothing about a preview or super admins', async () => {
     await mount()
-    expect($('[data-preview-note]')!.textContent).toContain('Only super admins can see this')
+    expect($('[data-preview-note]')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/super admin|Preview\./i)
   })
 })
 
@@ -255,7 +257,7 @@ describe('a menu closes on a click anywhere outside it, and applies nothing (Kev
       await mount()
       await click($(trigger))
       expect($('.nw-menu')).toBeTruthy()
-      await press($('[data-preview-note]')!)
+      await press($('.nw-lede')!)
       expect($('.nw-menu')).toBeNull()
       expect($(trigger)!.getAttribute('aria-expanded')).toBe('false')
     })
@@ -294,7 +296,7 @@ describe('a menu closes on a click anywhere outside it, and applies nothing (Kev
     for (const [, trigger] of MENUS) {
       const before = [names().join('|'), $('[data-matching]')?.textContent ?? null, $$('[data-type-pill][aria-selected="true"]')[0]?.dataset.typePill]
       await click($(trigger))
-      await press($('[data-preview-note]')!)
+      await press($('.nw-lede')!)
       expect([names().join('|'), $('[data-matching]')?.textContent ?? null, $$('[data-type-pill][aria-selected="true"]')[0]?.dataset.typePill]).toEqual(before)
       expect($('[data-network-add]')).toBeNull() // Add contacts opened nothing
       expect($('[data-network-import]')).toBeNull()
@@ -306,7 +308,7 @@ describe('a menu closes on a click anywhere outside it, and applies nothing (Kev
     await openFilters()
     await click(option('level-referral'))
     const after = $('[data-matching]')!.textContent
-    await press($('[data-preview-note]')!)
+    await press($('.nw-lede')!)
     expect($('.nw-menu')).toBeNull()
     expect($('[data-matching]')!.textContent).toBe(after)
   })

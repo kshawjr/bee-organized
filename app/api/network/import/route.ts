@@ -5,7 +5,7 @@
 //          (third follow-up), so a second file from the same program
 //          arrives already mapped
 //
-// WHO MAY CALL IT: super admins only, for now (lib/network/access.ts), the
+// WHO MAY CALL IT: the Network gate (lib/network/access.ts), the
 // same rule as the rest of the new Network. Everyone else: 403, nothing read.
 //
 // Body: { location_id, csv, mode: 'check' | 'import', mapping? }
@@ -42,7 +42,7 @@ import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
 import { loadCaller } from '@/lib/crm'
 import { readOnlyWriteBlock } from '@/lib/read-only-access'
-import { maySeeNewNetwork } from '@/lib/network/access'
+import { callerMaySeeNewNetwork } from '@/lib/network/access'
 import { mayReadNetworkLocation, networkWriteVerdict, READ_ONLY_ANSWER } from '@/lib/network/route-access'
 import { IMPORT_MAX_CHARS, planImport } from '@/lib/network/contact-create'
 import { UUID_RE, readLiveContacts, readLocation, readLocationTags } from '@/lib/network/contact-reads'
@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
   const supabase = await createServerSupabaseClient()
   const caller = await loadCaller(supabase)
   if (!caller) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  if (!maySeeNewNetwork(caller.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
+  if (!(await callerMaySeeNewNetwork(caller, supabaseService))) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
   const locationId = request.nextUrl.searchParams.get('location_id') || ''
   if (!UUID_RE.test(locationId)) return NextResponse.json({ ok: false, reason: 'location_required' }, { status: 400 })
   // Another location answers like one that does not exist, as every Network
@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
   const supabase = await createServerSupabaseClient()
   const caller = await loadCaller(supabase)
   if (!caller) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  if (!maySeeNewNetwork(caller.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
+  if (!(await callerMaySeeNewNetwork(caller, supabaseService))) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
 
   const raw = await request.text()
   if (raw.length > IMPORT_MAX_CHARS + 2000) return NextResponse.json({ ok: false, reason: 'too_big' }, { status: 413 })

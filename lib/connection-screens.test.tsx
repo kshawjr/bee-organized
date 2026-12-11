@@ -28,6 +28,7 @@ vi.mock('@/lib/supabase-service', () => ({ supabaseService: { from: (t: string) 
 import * as BeeHub from '@/components/BeeHub'
 import { slackChannelBroken, jobberScreenState, importStoppedPartWay, whenWords, readSlackLastPost, readJobberHealth } from '@/lib/connection-health'
 import { GET } from '@/app/api/locations/[id]/connection-health/route'
+import { withoutNetworkUnlock } from '@/lib/network/network-unlock-footprint'
 
 const SlackCard = (BeeHub as any).SlackCard as React.ComponentType<any>
 const JobberCard = (BeeHub as any).JobberCard as React.ComponentType<any>
@@ -716,7 +717,7 @@ describe('7 · look only: the actions are the ones the old cards made', () => {
     // changed the Mailchimp card only, so it is taken back out first.
     const { withoutMailchimpSendSlice6 } = await import('@/lib/network/mailchimp-send-hub-footprint')
     expect(CONNECTION_SCREENS_HUB.sha256).toBe('f73d39091fca81ddb7d91c6e6c87f4f20143f481c1a01777911cf62973867cb1')
-    expect(isMainOnceTakenOut(withoutMailchimpSendSlice6(readFileSync('components/BeeHub.jsx', 'utf8')))).toBe(true)
+    expect(isMainOnceTakenOut(withoutMailchimpSendSlice6(withoutNetworkUnlock('components/BeeHub.jsx', readFileSync('components/BeeHub.jsx', 'utf8'))))).toBe(true)
   })
 
   it('the design\'s preview pills (a design-tool control) are not on either screen', async () => {

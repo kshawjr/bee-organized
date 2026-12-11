@@ -3,7 +3,7 @@
 //   POST   add ONE Network contact (the new add flow, slice 5)
 //
 // WHO MAY CALL IT: the same one rule as the list and the sheet,
-// lib/network/access.ts — super admins only, for now. Everyone else gets 403
+// lib/network/access.ts — the Network gate. Everyone else gets 403
 // before anything is read.
 //
 // Body: { location_id, name, types, company, title, phone, email, birthday,
@@ -42,7 +42,7 @@ import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
 import { loadCaller } from '@/lib/crm'
 import { readOnlyWriteBlock } from '@/lib/read-only-access'
-import { maySeeNewNetwork } from '@/lib/network/access'
+import { callerMaySeeNewNetwork } from '@/lib/network/access'
 import { networkWriteVerdict, READ_ONLY_ANSWER } from '@/lib/network/route-access'
 import { networkTagsFor, planNewContact, DUP_ERRORS } from '@/lib/network/contact-create'
 import { UUID_RE, readLiveContacts, readLocation, readLocationTags } from '@/lib/network/contact-reads'
@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
   const supabase = await createServerSupabaseClient()
   const caller = await loadCaller(supabase)
   if (!caller) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  if (!maySeeNewNetwork(caller.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
+  if (!(await callerMaySeeNewNetwork(caller, supabaseService))) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
 
   let body: any
   try { body = await request.json() } catch { return NextResponse.json({ error: 'invalid_json_body' }, { status: 400 }) }

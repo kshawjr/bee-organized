@@ -26,7 +26,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
 import { loadCaller } from '@/lib/crm'
-import { maySeeNewNetwork } from '@/lib/network/access'
+import { callerMaySeeNewNetwork } from '@/lib/network/access'
 import { mayReadNetworkLocation, maySeeAllNetworkLocations } from '@/lib/network/route-access'
 import { loadNurturingList, nurtureLocation } from '@/lib/network/nurturing-read'
 
@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
   const supabase = await createServerSupabaseClient()
   const caller = await loadCaller(supabase)
   if (!caller) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  if (!maySeeNewNetwork(caller.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
+  if (!(await callerMaySeeNewNetwork(caller, supabaseService))) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
 
   const locationId = request.nextUrl.searchParams.get('location_id')
   if (locationId && !UUID.test(locationId)) {

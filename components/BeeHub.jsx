@@ -37722,14 +37722,19 @@ if (Array.isArray(initialPeople)) return
   // Help and Admin sit under the line, as in the design. `locked` is the
   // onboarding lock exactly as it was (issues 139, 140): a franchise still
   // setting up may open only Home, Back Office and Help.
-  // THE ONE EXCEPTION (Network & Nurture redesign, slice 3): the new Network
-  // list is being built behind the grey. A viewer lib/network/access.ts says
-  // yes to (super admins, acting as themselves) gets the new list; for every
-  // other role, and for a super admin viewing as someone else, Network is
-  // closed exactly as above. `role` is the role being ACTED as, so view-as
-  // shows what that person sees. closedFor() is the only thing the menu and
-  // the page ask; CLOSED_NAV itself is unchanged.
-  const networkOpen = maySeeNewNetwork(role)
+  // THE ONE EXCEPTION: Network & Nurture opens for a viewer
+  // lib/network/access.ts says yes to — super admins and corporate
+  // everywhere; everyone else once their OWN location has unlocked it (its
+  // first Mailchimp sync finished; it never locks again). The server's 13
+  // Network routes ask the same rule. `role` is the role being ACTED as and
+  // networkLoc the location being acted at, so view-as shows what that person
+  // sees: a real sign-in's own location (currentLocation), else the viewed
+  // user's location (franchiseLoc). No location at all reads as locked, so a
+  // seat with no location never lands on an "All locations" Network the
+  // server would refuse. closedFor() is the only thing the menu and the page
+  // ask; CLOSED_NAV itself is unchanged.
+  const networkLoc = currentLocation || franchiseLoc || null
+  const networkOpen = maySeeNewNetwork(role, networkLoc?.networkUnlock)
   const closedFor = key => (key === 'partners' && networkOpen ? null : (CLOSED_NAV[key] || null))
   const railRow = item => ({
     key: item.key, label: item.label, badge: item.badge,
@@ -38100,7 +38105,7 @@ const allLocs = (initialLocations || ALL_LOCATIONS).filter(l =>
         {/* locationRequired mirrors HiveScreen above: server truth
             (!!initialAllOverview), so Network prompts on 'all' exactly when
             the record lenses do — never for a franchise user. */}
-        <PartnersScreen onNavigate={nav} partners={partners} setPartners={setPartners} companies={companies} setCompanies={setCompanies} locFilter={locFilter} isElevated={isElevated} people={people} initialSelected={globalSelectedPartner} onInitialSelectedConsumed={()=>setGlobalSelectedPartner(null)} onAddToHive={(partner)=>{ addPersonFromPartner(partner); nav('hive') }} readOnly={role==='franchise' && isReadOnlyFranchiseRole(franchiseRole)} setToast={setToast} locationRequired={!!initialAllOverview} onOpenLocationPicker={()=>setShowLocPicker(true)} networkTruncated={!!initialNetworkTruncated} initialTagId={networkTagIntent} onInitialTagConsumed={()=>setNetworkTagIntent(null)} newList={networkOpen} locationName={selectedLoc?.name || ''} onOpenClient={(id)=>openReminderRecord({ record_type:'lead', lead_id:id })} startOnNurturing={nurturingIntent} onStartConsumed={()=>setNurturingIntent(false)} />
+        <PartnersScreen onNavigate={nav} partners={partners} setPartners={setPartners} companies={companies} setCompanies={setCompanies} locFilter={locFilter} isElevated={isElevated} people={people} initialSelected={globalSelectedPartner} onInitialSelectedConsumed={()=>setGlobalSelectedPartner(null)} onAddToHive={(partner)=>{ addPersonFromPartner(partner); nav('hive') }} readOnly={role==='franchise' && isReadOnlyFranchiseRole(franchiseRole)} setToast={setToast} locationRequired={!!initialAllOverview} onOpenLocationPicker={()=>setShowLocPicker(true)} networkTruncated={!!initialNetworkTruncated} initialTagId={networkTagIntent} onInitialTagConsumed={()=>setNetworkTagIntent(null)} newList={networkOpen} locationName={selectedLoc?.name || currentLocation?.name || ''} onOpenClient={(id)=>openReminderRecord({ record_type:'lead', lead_id:id })} startOnNurturing={nurturingIntent} onStartConsumed={()=>setNurturingIntent(false)} />
         {toast && <InlineToast {...toast} />}
       </div>
     )

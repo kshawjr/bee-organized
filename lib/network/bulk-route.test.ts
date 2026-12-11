@@ -184,7 +184,13 @@ describe('tags', () => {
 })
 
 describe('who may call it', () => {
-  for (const role of ['owner', 'manager', 'lite_user', 'admin']) {
+  // 2026-12-11 (Kevin): corporate (admin) sees Network everywhere, unconditionally; these seats have no location, so they stay locked.
+  it('corporate (admin): through the gate', async () => {
+    h.state.role = 'admin'
+    const r = await send({ location_id: LOC, ids: TWENTY, action: 'stage', value: 'Reaching Out', confirmed: true, dry_run: true })
+    expect(r.body?.error).not.toBe('forbidden')
+  })
+  for (const role of ['owner', 'manager', 'lite_user']) {
     it(`${role}: 403, nothing read, nothing written`, async () => {
       h.state.role = role
       const before = snapshot()

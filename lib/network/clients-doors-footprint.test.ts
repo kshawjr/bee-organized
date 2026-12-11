@@ -13,10 +13,11 @@ import { withoutClickAway } from './click-away-footprint'
 import { withoutOwnerSafe } from './owner-safe-footprint'
 import { withoutNotFoundFix } from '@/lib/not-found-footprint'
 import { join } from 'node:path'
+import { withoutNetworkUnlock } from './network-unlock-footprint'
 
 // BeeHub.jsx and hive/NetworkScreen.jsx: the click-away pass (2026-11-19) is taken back out first (click-away-footprint.ts).
 // Three Network routes: the owner-safe location checks (2026-11-20) are taken back out first (owner-safe-footprint.ts).
-const sha256 = (p: string) => createHash('sha256').update(withoutOwnerSafe(p, withoutClickAway(p, withoutNotFoundFix(p, readFileSync(join(process.cwd(), p), 'utf8'))))).digest('hex')
+const sha256 = (p: string) => createHash('sha256').update(withoutOwnerSafe(p, withoutClickAway(p, withoutNotFoundFix(p, withoutNetworkUnlock(p, readFileSync(join(process.cwd(), p), 'utf8')))))).digest('hex')
 
 const AT_0C61AFC: Record<string, string> = {
   'components/BeeHub.jsx': '0b1e8e7b67d42aaf77075f0b480731fb4d82a2e60802a76d150ed0d25d4fce04',
@@ -25,7 +26,9 @@ const AT_0C61AFC: Record<string, string> = {
   'lib/tags.ts': '058ce2681a60ff70a5dbc37bd3634b9c332c6925634ba5a120be30b068f71fbf',
   'lib/partner-tag-writes.ts': '524538baf61c01a8b83d40d5c6adedf9aad5687198d7708d058057e47c83655b',
   'lib/lead-to-network.ts': '76807abc8b63bf214a199bca0ec61568c270c9e85276480204d9cefdf1e516d2',
-  'lib/network/access.ts': '2c76af86bf29a4725d279317cb1aa57cc9d189db0d38241e50e6bb19fe9fe546',
+  // Refreshed ON PURPOSE 2026-12-11 (Kevin): the Network unlock rewrote the gate — super admins and
+  // corporate everywhere, everyone else once their location unlocks it. Was 2c76af86bf29a4725d279317cb1aa57cc9d189db0d38241e50e6bb19fe9fe546.
+  'lib/network/access.ts': '5d0490d4485fbd221756980d3b1af538c84216c76312673d7ca9f4f335da068f',
   'lib/network/live-mapping.ts': '66130cbd4cd5b3097f728aebfd0411f4daf891ec5d09d5e123a29f67c02d9df3',
   // Refreshed ON PURPOSE by the slice 6 feedback (Kevin, 2026-11-19): Not sure
   // yet moved to the front of NET_TYPES. Nothing else in the file changed.
@@ -46,7 +49,9 @@ const AT_0C61AFC: Record<string, string> = {
   // Refreshed on purpose by Network & Nurture slice 9 (2026-11-20): the one
   // gate test now counts networkOpen read four times (the Clients band follows
   // it). Was a3ad747d9b3e5702f6d5acadd9cad170c028ecce972ba07648056dd8e85e09f6.
-  'lib/network/doors.test.tsx': '3f8204ecd1a121fa9e93f948ccb8a9468b9c4d49911ff1eedfb8c95425681d00',
+  // Refreshed on purpose 2026-12-11 (Network unlock): corporate joins the open side, and an
+  // owner at an unlocked location (and viewing as her) is mounted open. Was 3f8204ecd1a121fa….
+  'lib/network/doors.test.tsx': 'a532fa51d2314b9e4b7d86ac6419db54432ba7b6718f75885e0c480d0aad3d80',
 }
 
 describe('converting the Clients doors changed nothing else', () => {

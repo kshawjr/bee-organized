@@ -6,11 +6,11 @@
 // slice 3). READ-ONLY: this file has no POST, PATCH or DELETE and writes
 // nothing.
 //
-// WHO MAY CALL IT: super admins only, for now. The new list is being built
-// behind the grey: every other role still sees Network closed, and this route
-// answers them 403, so the new columns cannot be read by an owner through the
-// address bar either. Later slices open it role by role; that is a change to
-// lib/network/access.ts and nowhere else.
+// WHO MAY CALL IT: the Network gate (lib/network/access.ts) — super admins
+// and corporate everywhere, everyone else once their own location has
+// unlocked Network. The menu asks the same rule. Anyone it refuses gets 403,
+// so a greyed viewer cannot read the list through the address bar either.
+// Then lib/network/route-access.ts keeps an owner inside their own location.
 //
 // WHAT IT READS, all through the service client after the role check:
 //   · partners (live rows only) — the contact, plus the three columns the
@@ -33,7 +33,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
 import { loadCaller } from '@/lib/crm'
-import { maySeeNewNetwork } from '@/lib/network/access'
+import { callerMaySeeNewNetwork } from '@/lib/network/access'
 import { mayReadNetworkLocation, maySeeAllNetworkLocations } from '@/lib/network/route-access'
 
 export const runtime = 'nodejs'
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
   const supabase = await createServerSupabaseClient()
   const caller = await loadCaller(supabase)
   if (!caller) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  if (!maySeeNewNetwork(caller.role)) {
+  if (!(await callerMaySeeNewNetwork(caller, supabaseService))) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 })
   }
 

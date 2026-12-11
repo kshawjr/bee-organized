@@ -268,6 +268,9 @@ export const PENDING_COLUMNS: Record<string, string> = {
   // Error-tolerant: a failed stamp is reported as not done, and the first sync stays held.
   'locations.mailchimp_said_no_read_at': 'migrations/mailchimp_said_no_read.sql',
   'locations.mailchimp_said_no_read_list': 'migrations/mailchimp_said_no_read.sql',
+  // Network & Nurture unlock (lib/network/access.ts). Error-tolerant: the
+  // stamp only logs a failure, and the gate falls back to the first-sync date.
+  'locations.network_unlocked_at': 'migrations/network_unlocked_at.sql',
 }
 
 // ── Tables a migration creates that the real database does not have YET ──

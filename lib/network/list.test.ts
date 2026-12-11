@@ -3,7 +3,7 @@ import {
   NO_FILTERS, anyFilterOn, applyListFilters, contactFromRow, daysSince, dueForFollowUp, groupForList,
   matchesSearch, menuFilterCount, tagsInUse, typeCounts, type ListFilters, type NetworkListRow,
 } from './list'
-import { maySeeNewNetwork, NEW_NETWORK_ROLES } from './access'
+import { maySeeNewNetwork, NETWORK_EVERYWHERE_ROLES } from './access'
 import fixture from './__fixtures__/live-mapping-sql.json'
 
 const NOW = Date.parse('2026-11-15T12:00:00Z')
@@ -19,12 +19,14 @@ const make = (over: Partial<NetworkListRow> = {}, c = ctx()) => contactFromRow(r
 const f = (over: Partial<ListFilters> = {}): ListFilters => ({ ...NO_FILTERS, ...over })
 
 describe('Who may see the new Network', () => {
-  it('is super admins only', () => {
-    expect(NEW_NETWORK_ROLES).toEqual(['super_admin'])
-    expect(maySeeNewNetwork('super_admin')).toBe(true)
+  // 2026-12-11 (Kevin): super admins and corporate everywhere; everyone else
+  // once their own location has unlocked it. Pinned in full in network-unlock.test.ts.
+  it('super admins and corporate, with no location at all', () => {
+    expect(NETWORK_EVERYWHERE_ROLES).toEqual(['super_admin', 'admin', 'corporate'])
+    for (const r of NETWORK_EVERYWHERE_ROLES) expect(maySeeNewNetwork(r, null)).toBe(true)
   })
-  it.each(['admin', 'corporate', 'owner', 'manager', 'lite_user', 'franchise', '', null, undefined, 'SUPER_ADMIN'])('says no to %s', (role) => {
-    expect(maySeeNewNetwork(role)).toBe(false)
+  it.each(['owner', 'manager', 'lite_user', 'franchise', '', null, undefined, 'SUPER_ADMIN'])('says no to %s at a locked location', (role) => {
+    expect(maySeeNewNetwork(role, { network_unlocked_at: null })).toBe(false)
   })
 })
 

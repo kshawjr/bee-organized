@@ -21,10 +21,11 @@ import { withoutClickAway } from './click-away-footprint'
 import { withoutOwnerSafe } from './owner-safe-footprint'
 import { withoutNotFoundFix } from '@/lib/not-found-footprint'
 import { join } from 'node:path'
+import { withoutNetworkUnlock } from './network-unlock-footprint'
 
 // BeeHub.jsx and hive/NetworkScreen.jsx: the click-away pass (2026-11-19) is taken back out first (click-away-footprint.ts).
 // The owner-safe location checks (2026-11-20) are taken back out too (owner-safe-footprint.ts).
-const read = (p: string) => withoutOwnerSafe(p, withoutClickAway(p, withoutNotFoundFix(p, readFileSync(join(process.cwd(), p), 'utf8'))))
+const read = (p: string) => withoutOwnerSafe(p, withoutClickAway(p, withoutNotFoundFix(p, withoutNetworkUnlock(p, readFileSync(join(process.cwd(), p), 'utf8')))))
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 
 const AT_70EAB32: Record<string, string> = {
@@ -49,7 +50,9 @@ const AT_70EAB32: Record<string, string> = {
   'lib/read-only-access.ts': '5401c65cf277c0bf52c4847b7f287913c46d6915e6bba473eca79fec85d023d9',
   'middleware.ts': '6a17cfac0bc06dce536a02027dcc93f10823d9a70129d2ba35e7e1481b925ead',
   // the gate: still super admins only
-  'lib/network/access.ts': '2c76af86bf29a4725d279317cb1aa57cc9d189db0d38241e50e6bb19fe9fe546',
+  // Refreshed ON PURPOSE 2026-12-11 (Kevin): the Network unlock rewrote the gate — super admins and
+  // corporate everywhere, everyone else once their location unlocks it. Was 2c76af86bf29a4725d279317cb1aa57cc9d189db0d38241e50e6bb19fe9fe546.
+  'lib/network/access.ts': '5d0490d4485fbd221756980d3b1af538c84216c76312673d7ca9f4f335da068f',
   // slice 1's CSV module: "done, leave it". Refreshed ON PURPOSE by the
   // third follow-up (2026-11-19): it now reads First name / Last name
   // columns and sets the three name columns (lib/network/names.ts).

@@ -110,12 +110,17 @@ describe('who may use it', () => {
     expect((await patch({ title: { to: 'Broker' } })).status).toBe(401)
     expect(service()).toEqual([])
   })
-  it.each([['owner', LOC], ['manager', LOC], ['lite_user', LOC], ['admin', null]])('%s: 403 on both, nothing read and nothing written', async (role, loc) => {
+  // 2026-12-11 (Kevin): Network unlocks per location; LOC has no unlock date here.
+  it.each([['owner', LOC], ['manager', LOC], ['lite_user', LOC]])('%s at a locked location: 403 on both, nothing read but their location, nothing written', async (role, loc) => {
     as(role, loc)
     expect((await get()).status).toBe(403)
     expect((await patch({ title: { to: 'Broker' } })).status).toBe(403)
-    expect(service()).toEqual([])
+    expect(service().map((c: any) => `${c.table}/${c.op ?? 'select'}`).filter((t: string) => t !== 'locations/select')).toEqual([])
     expect(h.state.tables.partners[0].title).toBe('Realtor')
+  })
+  it('corporate (admin) is through the gate everywhere: reads the contact', async () => {
+    as('admin', null)
+    expect((await get()).status).toBe(200)
   })
   it('the file has two handlers, GET and PATCH: nothing can create or delete a contact here', () => {
     expect(Object.keys(route).sort()).toEqual(['GET', 'PATCH', 'runtime'])

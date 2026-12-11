@@ -62,7 +62,6 @@ const CSS = `
 [data-nurture-ui] .nn-eyebrow{font-size:11.2px!important;font-weight:700;text-transform:uppercase;color:${T.mutedFg};margin:0}
 [data-nurture-ui] .nn-title{font-family:${FONT.heading};font-size:30px;font-weight:300;line-height:1.2;color:${T.primary};margin:6px 0 0}
 [data-nurture-ui] .nn-lede{font-family:${FONT.body};font-size:14px;line-height:1.6;color:${T.mutedFg};margin:6px 0 0}
-[data-nurture-ui] .nn-preview{display:inline-flex;align-items:center;gap:6px;margin-top:12px;padding:5px 10px;border:1px dashed ${T.input};border-radius:999px;font-size:12px!important;color:${T.mutedFg};background:${T.card}}
 [data-nurture-ui] .nn-band{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
 [data-nurture-ui] .nn-stat{display:inline-flex;align-items:baseline;gap:6px;min-height:40px;padding:8px 14px;border-radius:12px;border:1px solid ${T.border};background:${T.card};font-size:13px;color:${T.mutedFg}}
 [data-nurture-ui] .nn-stat b{font-family:${FONT.heading};font-size:17px;color:${T.primary};font-variant-numeric:tabular-nums}
@@ -280,7 +279,6 @@ export default function NurturingScreen({ locationId, locationName = null, fetch
         <h1 className="nn-title">Nurturing{locationId && locationName ? ` · ${locationName}` : ''}</h1>
         {/* The rule lives in lib/network/nurturing.ts: nothing in play. */}
         <p className="nn-lede" data-lede>Everyone with nothing in play right now: no open card, no job under way, no quote waiting for an answer and no assessment booked. They come and go on their own.</p>
-        <span className="nn-preview" data-preview-note>Preview. Only super admins can see this; owners still see Network closed.</span>
 
         {!locationId && <p className="nn-empty" data-pick-location style={{ marginTop: 20, border: `1px dashed ${T.border}`, borderRadius: 14 }}>Pick one location to see its Nurturing clients. A client belongs to one location, so this list is never built across all of them at once.</p>}
 

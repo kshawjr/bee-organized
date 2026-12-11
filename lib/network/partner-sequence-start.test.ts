@@ -104,7 +104,8 @@ vi.mock('@/lib/supabase-server', () => ({ createServerSupabaseClient: async () =
   auth: { getUser: async () => ({ data: { user: h.st.hubUser ? { id: h.st.hubUser.id } : null } }) },
   from: () => { const b: any = {}; b.select = () => b; b.eq = () => b; b.single = async () => ({ data: h.st.hubUser, error: null }); return b },
 }) }))
-vi.mock('@/lib/network/access', () => ({ maySeeNewNetwork: (role: unknown) => typeof role === 'string' && h.st.gateRoles.includes(role) }))
+vi.mock('@/lib/network/access', () => ({ maySeeNewNetwork: (role: unknown) => typeof role === 'string' && h.st.gateRoles.includes(role),
+  callerMaySeeNewNetwork: async (caller: any) => !!caller && typeof caller.role === 'string' && h.st.gateRoles.includes(caller.role) }))
 vi.mock('./partner-drip-send', () => ({
   PARTNER_PROGRESS_TABLE: 'partner_drip_progress',
   sendPartnerDripStep: async (id: string) => { h.st.inlineSends.push(id); return { sent: true, advanced_to_step: 2 } },

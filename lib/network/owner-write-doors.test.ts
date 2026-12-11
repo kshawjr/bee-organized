@@ -124,8 +124,12 @@ type Who = keyof typeof ROLES
 const ALL = Object.keys(ROLES) as Who[]
 /** Who gets through a Clients door: anyone who may write at the location. */
 const CLIENTS_DOOR: Who[] = ['super admin', 'corporate', 'owner here', 'manager']
-/** Who gets through a Network screen route: the gate, super admins only. */
-const NETWORK_ONLY: Who[] = ['super admin']
+/** Who gets through a Network screen route where no location has unlocked
+ *  Network: the gate lets in super admins and corporate only (2026-12-11). */
+const NETWORK_ONLY: Who[] = ['super admin', 'corporate']
+/** …and once BOTH locations have unlocked it: anyone who may write at RI.
+ *  The owner of the OTHER location is still refused at RI. */
+const NETWORK_UNLOCKED: Who[] = ['super admin', 'corporate', 'owner here', 'manager']
 
 const req = (body: any) => new Request('http://x/api', { method: 'POST', body: JSON.stringify(body) }) as any
 const jsonReq = (body: any) => ({ json: async () => body, nextUrl: new URL('http://x/api') }) as any
@@ -324,6 +328,40 @@ describe('3 · the only code that inserts a contact is the three places driven a
 })
 
 // ── 4 · the tab ─────────────────────────────────────────────────────────────
-describe('4 · the Network tab stays super admins only (gate unchanged)', () => {
-  it.each(ALL)('%s', (who) => expect(maySeeNewNetwork(ROLES[who].role)).toBe(who === 'super admin'))
+describe('4 · the Network tab: super admins and corporate everywhere; everyone else once their location unlocks it', () => {
+  it.each(ALL)('%s, at a locked location', (who) => expect(maySeeNewNetwork(ROLES[who].role, null)).toBe(who === 'super admin' || who === 'corporate'))
+  it.each(ALL)('%s, at an unlocked location', (who) => expect(maySeeNewNetwork(ROLES[who].role, { network_unlocked_at: '2026-12-11T00:00:00Z' })).toBe(true))
+})
+
+// ── 5 · both locations unlocked: owners write at their own, never the other ──
+describe('5 · with both locations unlocked, the Network routes still keep each owner at home', () => {
+  const unlockBoth = () => { for (const l of h.state.tables.locations) l.network_unlocked_at = '2026-12-11T10:43:49Z' }
+  for (const c of CREATES.filter((x) => x.who === NETWORK_ONLY)) {
+    for (const who of ALL) {
+      const through = NETWORK_UNLOCKED.includes(who)
+      it(`${c.name} · ${who}: ${through ? 'makes it, at RI' : 'is refused, nothing made'}`, async () => {
+        unlockBoth(); as(who)
+        const res = await c.run()
+        if (through) { expect(res.status).toBeLessThan(300); expect(partnersMade().map((p: any) => p.location_id)).toEqual([RI]) }
+        else { expect(res.status).toBeGreaterThanOrEqual(400); expect(partnersMade()).toHaveLength(0) }
+      })
+    }
+  }
+  for (const e of EDITS.filter((x) => x.who === NETWORK_ONLY)) {
+    for (const who of ALL) {
+      const through = NETWORK_UNLOCKED.includes(who)
+      it(`${e.name} · ${who}: ${through ? 'gets through' : 'is refused, nothing changed'}`, async () => {
+        unlockBoth(); as(who)
+        const before = JSON.stringify(h.state.tables.partners) + JSON.stringify(h.state.tables.partner_tags)
+        const res = await e.run()
+        const after = JSON.stringify(h.state.tables.partners) + JSON.stringify(h.state.tables.partner_tags)
+        if (through) { expect(ok(res.status)).toBe(true); expect(after).not.toBe(before) }
+        else { expect(res.status).toBeGreaterThanOrEqual(400); expect(after).toBe(before) }
+      })
+    }
+  }
+  it('the owner of the other location is answered "not found", not "forbidden"', async () => {
+    unlockBoth(); as('owner elsewhere')
+    expect((await NET_EDIT(jsonReq({ changes: { title: { to: 'Broker' } } }), params(PART))).status).toBe(404)
+  })
 })

@@ -238,7 +238,7 @@ export default function ImportDialog({ locationId, locationName = '', onClose, o
     try {
       const { res, json } = await send('import', mapped, { mapping: { headers: shape.headers, fields: mapping } })
       if (res.ok && json.ok) { setDone(json); if (json.added > 0) onImported(json.added) }
-      else if (json?.reason === 'partly_saved') setRefusal('Something went wrong part way and not everything could be taken back out. Please tell Kevin before trying again, so nobody is added twice.')
+      else if (json?.reason === 'partly_saved') setRefusal('Something went wrong part way, and some of these contacts may already be in. Close this box and look at your list before trying again, so nobody is added twice. If it happens again, tell us under Help.')
       else setRefusal(json?.reason === 'not_saved' ? 'That import did not go in. Nothing was added. Try again in a minute.' : (IMPORT_REFUSAL_WORDS[json?.reason] || NOT_SENT))
     } catch {
       setRefusal('We couldn’t tell whether that import went in. Close this box and look at the list before trying again.')

@@ -19,9 +19,10 @@ import { readFileSync } from 'node:fs'
 import { withoutClickAway } from './click-away-footprint'
 import { withoutNotFoundFix } from '@/lib/not-found-footprint'
 import { join } from 'node:path'
+import { withoutNetworkUnlock } from './network-unlock-footprint'
 
 // BeeHub.jsx and hive/NetworkScreen.jsx: the click-away pass (2026-11-19) is taken back out first (click-away-footprint.ts).
-const read = (p: string) => withoutClickAway(p, withoutNotFoundFix(p, readFileSync(join(process.cwd(), p), 'utf8')))
+const read = (p: string) => withoutClickAway(p, withoutNotFoundFix(p, withoutNetworkUnlock(p, readFileSync(join(process.cwd(), p), 'utf8'))))
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 
 const UNTOUCHED: Record<string, string> = {

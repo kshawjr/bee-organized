@@ -1,10 +1,12 @@
-// Owner-safe Network routes, part two: THE GATE HAS NOT WIDENED.
+// Owner-safe Network routes, part two: THE REAL GATE, ON EVERY ROUTE.
 //
 // lib/network/owner-safe-routes.test.ts opens the gate in its own file to test
-// what owners will meet after the un-grey. This file keeps the REAL gate and
-// pins that, today, nobody below super admin gets anything from any Network
-// route, and that the files outside Network that these routes lean on are
-// byte for byte what they were.
+// what owners meet behind it. This file keeps the REAL gate (Kevin,
+// 2026-12-11: super admins and corporate everywhere; everyone else once their
+// own location has unlocked Network) and pins that at a LOCKED location
+// nobody below corporate gets anything from any Network route, and that the
+// files outside Network that these routes lean on are byte for byte what
+// they were.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -30,7 +32,7 @@ vi.mock('@/lib/supabase-server', () => ({
   createServerSupabaseClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'me' } } }) }, from: (t: string) => h.builder(t, 'session') }),
 }))
 
-import { NEW_NETWORK_ROLES } from './access'
+import { NETWORK_EVERYWHERE_ROLES } from './access'
 import * as list from '@/app/api/network/list/route'
 import * as nurturing from '@/app/api/network/nurturing/route'
 import * as counts from '@/app/api/network/counts/route'
@@ -44,6 +46,7 @@ import * as contact from '@/app/api/network/contacts/[id]/route'
 import * as contactBulk from '@/app/api/network/contacts/bulk/route'
 import * as importRoute from '@/app/api/network/import/route'
 import * as sequences from '@/app/api/network/contacts/[id]/sequences/route'
+import { withoutNetworkUnlock } from './network-unlock-footprint'
 
 const LOC = 'a0000000-0000-4000-8000-000000000001'
 const ID = 'a1000000-0000-4000-8000-0000000000c1'
@@ -72,19 +75,27 @@ const HANDLERS: [string, () => Promise<Response>][] = [
 
 beforeEach(() => { h.state.calls = [] })
 
-describe('the gate itself does not widen', () => {
-  it('Network is still super admins only', () => {
-    expect([...NEW_NETWORK_ROLES]).toEqual(['super_admin'])
+describe('the gate, at a location that has not unlocked Network', () => {
+  it('only super admins and corporate see Network everywhere', () => {
+    expect([...NETWORK_EVERYWHERE_ROLES]).toEqual(['super_admin', 'admin', 'corporate'])
   })
-  for (const role of ['admin', 'owner', 'manager', 'lite_user']) {
+  // The fake database has no location row, so LOC reads as locked.
+  for (const role of ['owner', 'manager', 'lite_user']) {
     for (const [name, run] of HANDLERS) {
-      it(`${role} · ${name} → 403 before any data is read`, async () => {
+      it(`${role} · ${name} → 403, and nothing read but their own location`, async () => {
         h.state.hubUser = { id: 'me', role, location_id: LOC }
         const res = await run()
         expect(res.status).toBe(403)
-        expect(h.state.calls.filter((c: any) => c.client === 'service')).toEqual([])
+        expect(h.state.calls.filter((c: any) => c.client === 'service').map((c: any) => c.table)).toEqual(['locations'])
       })
     }
+  }
+  for (const [name, run] of HANDLERS) {
+    it(`admin (corporate) · ${name} → through the gate, with no location of their own`, async () => {
+      h.state.hubUser = { id: 'me', role: 'admin', location_id: null }
+      const res = await run()
+      expect((await res.json().catch(() => ({})))?.error).not.toBe('forbidden')
+    })
   }
 })
 
@@ -106,9 +117,9 @@ describe('every Network route asks the gate first, then the location rule', () =
     if (rel === 'summary/route.ts') continue // the old screen's route: location-checked through lib/crm, unchanged (fingerprinted below)
     it(`${rel}: gate, then lib/network/route-access`, () => {
       const src = readFileSync(f, 'utf8')
-      expect(src).toMatch(/maySeeNewNetwork\(caller\.role\)/)
+      expect(src).toMatch(/callerMaySeeNewNetwork\(caller, supabaseService\)/)
       expect(src).toMatch(/from '@\/lib\/network\/route-access'/)
-      expect(src.indexOf('maySeeNewNetwork(caller.role)')).toBeLessThan(src.search(/(mayReadNetworkLocation|maySeeAllNetworkLocations|networkWriteVerdict|mayRemindNetworkLocation)\(/))
+      expect(src.indexOf('callerMaySeeNewNetwork(caller, supabaseService)')).toBeLessThan(src.search(/(mayReadNetworkLocation|maySeeAllNetworkLocations|networkWriteVerdict|mayRemindNetworkLocation)\(/))
     })
   }
 })
@@ -119,11 +130,13 @@ describe('nothing outside Network changes', () => {
     'lib/crm.ts': '0f15c0b894575bbc',
     'lib/read-only-access.ts': '5401c65cf277c0bf',
     'app/api/network/summary/route.ts': '075d9fd79131455d',
-    'lib/network/access.ts': '2c76af86bf29a472',
+    // Refreshed ON PURPOSE 2026-12-11 (Kevin): the Network unlock rewrote the gate — super admins and
+    // corporate everywhere, everyone else once their location unlocks it. Was 2c76af86bf29a472.
+    'lib/network/access.ts': '5d0490d4485fbd22',
   }
   for (const [f, sha] of Object.entries(PINNED)) {
     it(`${f} is byte for byte unchanged`, () => {
-      expect(createHash('sha256').update(withoutNotFoundFix(f, readFileSync(join(process.cwd(), f), 'utf8'))).digest('hex').slice(0, 16)).toBe(sha)
+      expect(createHash('sha256').update(withoutNotFoundFix(f, withoutNetworkUnlock(f, readFileSync(join(process.cwd(), f), 'utf8')))).digest('hex').slice(0, 16)).toBe(sha)
     })
   }
 })

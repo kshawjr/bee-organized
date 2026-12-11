@@ -99,7 +99,6 @@ const CSS = `
 [data-network-ui] .nw-eyebrow{font-size:11.2px!important;font-weight:700;text-transform:uppercase;color:${T.mutedFg};margin:0}
 [data-network-ui] .nw-title{font-family:${FONT.heading};font-size:30px;font-weight:300;line-height:1.2;color:${T.primary};margin:6px 0 0}
 [data-network-ui] .nw-lede{font-family:${FONT.body};font-size:14px;line-height:1.6;color:${T.mutedFg};margin:6px 0 0}
-[data-network-ui] .nw-preview{display:inline-flex;align-items:center;gap:6px;margin-top:12px;padding:5px 10px;border:1px dashed ${T.input};border-radius:999px;font-size:12px!important;color:${T.mutedFg};background:${T.card}}
 [data-network-ui] .nw-toolbar{margin-top:20px}
 [data-network-ui] .nw-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px}
 [data-network-ui] .nw-act-note{flex-basis:100%;margin:0;font-size:12.5px;color:${T.mutedFg}}
@@ -675,7 +674,6 @@ export default function NetworkListScreen({
         <p className="nw-eyebrow">Network &amp; Nurture</p>
         <h1 className="nw-title">Network{locationId && locationName ? ` · ${locationName}` : ''}</h1>
         <p className="nw-lede">Everyone who isn&rsquo;t a client: who sends you work, who you recommend, and who you are still figuring out.</p>
-        <span className="nw-preview" data-preview-note>Preview. Only super admins can see this; owners still see Network closed.</span>
 
         {!actionsTarget
           ? <div className="nw-actions" data-actions>{headButtons}{actNotes}</div>

@@ -256,10 +256,12 @@ describe('together with the nine fields', () => {
 })
 
 describe('who may use it', () => {
-  it.each([['owner', LOC], ['manager', LOC], ['lite_user', LOC], ['admin', null]])('%s: 403 on every add, nothing read and nothing written', async (role, loc) => {
+  // 2026-12-11 (Kevin): Network unlocks per location; LOC has no unlock date
+  // here. Corporate is through the gate (route-access decides what it may do).
+  it.each([['owner', LOC], ['manager', LOC], ['lite_user', LOC]])('%s at a locked location: 403 on every add, nothing read but their location, nothing written', async (role, loc) => {
     as(role, loc)
     for (const body of [{ addNote: { text: 'x' } }, { addresses: { from: [FULL], to: [] } }, { companyId: { from: CO, to: null } }]) expect((await patch(body)).status).toBe(403)
-    expect(service()).toEqual([])
+    expect(service().map((c: any) => `${c.table}/${c.op ?? 'select'}`).filter((t: string) => t !== 'locations/select')).toEqual([])
     expect(partner()).toMatchObject({ notes: [NOTE], addresses: [FULL], company_id: CO })
   })
   it('nobody signed in: 401', async () => {

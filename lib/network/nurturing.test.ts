@@ -349,8 +349,10 @@ describe('the list route', () => {
     expect((await getList('')).status).toBe(400)
     expect((await getList('location_id=cccccccc-cccc-4ccc-8ccc-cccccccccccc')).status).toBe(404)
   })
-  it('super admins only: owner, manager, read-only and corporate get 403; nobody signed in gets 401', async () => {
-    for (const role of ['owner', 'manager', 'lite_user', 'admin']) {
+  // 2026-12-11 (Kevin): corporate sees Network everywhere; owners only once
+  // their own location has unlocked it (these seats have none unlocked here).
+  it('the Network gate: owner, manager and read-only at a locked location get 403; nobody signed in gets 401', async () => {
+    for (const role of ['owner', 'manager', 'lite_user']) {
       as(role)
       expect((await getList(`location_id=${PHILLY}`)).status, role).toBe(403)
       expect((await personRoute.GET({} as any, { params: Promise.resolve({ id: pid(1) }) })).status, role).toBe(403)

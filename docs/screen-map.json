@@ -50,8 +50,8 @@
       ],
       "note": "Every top-level route (/, /clients, /settings, ...) renders this same server component, which then mounts BeeHub. If a surface is empty for everyone, suspect the scoping here before the component.",
       "lines": [
-        330,
-        2066
+        331,
+        2077
       ]
     },
     {
@@ -74,7 +74,7 @@
       "note": "~1,600 lines of state + routing for a 37,000-line file. Route slug to screen mapping lives in components/hive/shared/hubUrl.js.",
       "lines": [
         36765,
-        37927
+        37932
       ]
     },
     {
@@ -97,7 +97,7 @@
       "note": "Role gating for which nav items appear is inline here. Help appears for every role (an owner's own reports live under Help › My requests — \"What you've told us\" is retired); Admin only for elevated users.",
       "lines": [
         37668,
-        37927
+        37932
       ]
     },
     {

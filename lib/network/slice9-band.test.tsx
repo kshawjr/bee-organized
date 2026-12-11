@@ -117,7 +117,7 @@ describe('Philadelphia Suburbs: the 18,830-row Show more path', () => {
 describe('by construction, not by remembering', () => {
   const HUB = read('components/BeeHub.jsx')
   it('the band follows the very same value that opens Network, for the role being acted as', () => {
-    expect(HUB).toContain('const networkOpen = maySeeNewNetwork(role)')
+    expect(HUB).toContain('const networkOpen = maySeeNewNetwork(role, networkLoc?.networkUnlock)')
     expect(HUB).toContain('nurturingMoved={networkOpen}')
     expect(HUB.match(/nurturingMoved=\{/g)).toHaveLength(2) // the App's Clients mount, and HiveScreen handing it on
   })

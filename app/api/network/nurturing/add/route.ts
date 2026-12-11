@@ -9,13 +9,13 @@
 // enquiry: no Inbox item, no auto-close, no lead alert, no drip, nothing to
 // Jobber (lib/network/nurturing-add.ts). Nothing is sent to Mailchimp from
 // here: the hourly adds send them unless the icon was greyed.
-// Same gate as every Nurturing route: super admins only today.
+// Same gate as every Nurturing route (lib/network/access.ts).
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
 import { loadCaller } from '@/lib/crm'
-import { maySeeNewNetwork } from '@/lib/network/access'
+import { callerMaySeeNewNetwork } from '@/lib/network/access'
 import { readOnlyWriteBlock } from '@/lib/read-only-access'
 import { networkWriteVerdict, READ_ONLY_ANSWER } from '@/lib/network/route-access'
 import { nurtureLocation, clearNurtureCache } from '@/lib/network/nurturing-read'
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
   const supabase = await createServerSupabaseClient()
   const caller = await loadCaller(supabase)
   if (!caller) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  if (!maySeeNewNetwork(caller.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
+  if (!(await callerMaySeeNewNetwork(caller, supabaseService))) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
   let body: any
   try { body = await request.json() } catch { return NextResponse.json({ error: 'invalid_json_body' }, { status: 400 }) }
   if (!UUID.test(String(body?.location_id || ''))) return NextResponse.json({ error: 'location_id must be one location id' }, { status: 400 })

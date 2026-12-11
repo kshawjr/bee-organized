@@ -7,7 +7,7 @@
 // shared /api/reminders uses, so it shows on the Reminders page and on Home
 // like any other. There is no second reminder system. This route exists only
 // to add the two Nurturing checks the shared route does not make:
-//   · super admins only (lib/network/access.ts), and
+//   · the Network gate (lib/network/access.ts), and
 //   · never for someone who said no to marketing (saidNoToMarketing), with no
 //     way round it.
 // WHO may set one is the Reminders page's rule, not a write rule (Kevin,
@@ -19,7 +19,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
 import { loadCaller } from '@/lib/crm'
-import { maySeeNewNetwork } from '@/lib/network/access'
+import { callerMaySeeNewNetwork } from '@/lib/network/access'
 import { mayRemindNetworkLocation } from '@/lib/network/route-access'
 import { buildReminderInsert, cleanNote, isValidYmd } from '@/lib/reminders'
 import { REMINDER_COLS, withRecordNames } from '@/lib/reminders-server'
@@ -31,7 +31,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const supabase = await createServerSupabaseClient()
   const caller = await loadCaller(supabase)
   if (!caller) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  if (!maySeeNewNetwork(caller.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
+  if (!(await callerMaySeeNewNetwork(caller, supabaseService))) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
   const id = (await params)?.id || ''
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return NextResponse.json({ error: 'not_a_person_id' }, { status: 400 })
 

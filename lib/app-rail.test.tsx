@@ -86,8 +86,11 @@ const CLOSED: Array<[string, string, string]> = [
 // sees Network closed exactly as before. So for a super admin the closed
 // sections are Reports and Back Office only. (lib/network/doors.test.tsx
 // proves the Network side of this, role by role and door by door.)
-const NETWORK_OPEN_FOR = 'super_admin'
-const closedFor = (label: string) => CLOSED.filter(c => !(c[0] === 'partners' && label === NETWORK_OPEN_FOR))
+// 2026-12-11 (Kevin): corporate too, everywhere. Owners, managers and read-only
+// seats open it once their own location has unlocked it; these mounts have none.
+const NETWORK_OPEN_FOR = ['super_admin', 'corporate']
+const openFor = (label: string) => NETWORK_OPEN_FOR.includes(label)
+const closedFor = (label: string) => CLOSED.filter(c => !(c[0] === 'partners' && openFor(label)))
 const URL_OF: Record<string, string> = { home: '/', reminders: '/reminders', hive: '/clients', settings: '/settings', help: '/help', admin: '/admin' }
 
 let host: HTMLElement
@@ -144,7 +147,7 @@ describe('the menu, per role', () => {
       await mount(props)
       expect(keys()).toEqual(['home', 'reminders', 'hive', 'partners', 'reports', 'backoffice', 'settings', 'help', ...(elevated ? ['admin'] : [])])
       expect(keys().map(k => item(k).textContent)).toEqual([
-        'Home', 'Reminders', 'Clients', label === NETWORK_OPEN_FOR ? 'Network & Nurture' : 'Network & NurtureUnder redesign', 'Reports', 'Back Office', 'Settings', 'Help',
+        'Home', 'Reminders', 'Clients', openFor(label) ? 'Network & Nurture' : 'Network & NurtureUnder redesign', 'Reports', 'Back Office', 'Settings', 'Help',
         ...(elevated ? [label === 'super_admin' ? 'Admin' : 'Corp'] : []),
       ])
     })
@@ -226,8 +229,8 @@ describe('Network & Nurture, Reports and Back Office are greyed and are not cont
         const nameEl = Array.from(el.querySelectorAll('span')).filter(s => s.children.length === 0 && s.textContent === name).pop() as HTMLElement
         expect(nameEl.style.opacity, key).toBe('0.5')
       }
-      if (label === NETWORK_OPEN_FOR) {
-        // The one role Network is open for: a live item, like Clients.
+      if (openFor(label)) {
+        // The roles Network is open for everywhere: a live item, like Clients.
         expect(item('partners').tagName).toBe('BUTTON')
         expect(item('partners').hasAttribute('data-soon')).toBe(false)
         expect(item('partners').querySelector('[data-soon-chip]')).toBeNull()
@@ -255,14 +258,14 @@ describe('Network & Nurture, Reports and Back Office are greyed and are not cont
   }
 
   it('nothing in the menu can be focused that leads to one: every focusable thing is a live item, search, Ask, the account or collapse', async () => {
-    // Corporate: the elevated role Network is still closed for.
-    await mount(ROLES[3].props)
+    // An owner at a location that has not unlocked Network.
+    await mount(ROLES[0].props)
     const focusable = Array.from(rail().querySelectorAll('button, a, input, [tabindex]')) as HTMLElement[]
     for (const f of focusable) {
       expect(f.closest('[data-soon]'), f.outerHTML.slice(0, 80)).toBeNull()
       expect(['partners', 'reports', 'backoffice']).not.toContain(f.dataset.nav)
     }
-    expect(focusable.filter(f => f.dataset.nav).map(f => f.dataset.nav)).toEqual(['home', 'reminders', 'hive', 'settings', 'help', 'admin'])
+    expect(focusable.filter(f => f.dataset.nav).map(f => f.dataset.nav)).not.toContain('partners')
   })
 
   it('for a super admin the same holds, with Network now one of the live items', async () => {
@@ -283,7 +286,7 @@ describe('…and cannot be opened by any road', () => {
 
   for (const { label, props } of ROLES) for (const [route, key] of ROUTES) {
     // A super admin's typed /network opens the new list: lib/network/doors.test.tsx.
-    if (key === 'partners' && label === NETWORK_OPEN_FOR) continue
+    if (key === 'partners' && openFor(label)) continue
     it(`${label}, a typed /${route}: the closed line — not the screen, not a blank page`, async () => {
       await mount({ ...props, initialRoute: route })
       const c = CLOSED.find(x => x[0] === key)!
@@ -329,7 +332,7 @@ describe('…and cannot be opened by any road', () => {
     // closedFor is CLOSED_NAV with ONE exception: Network, for a viewer
     // lib/network/access.ts says yes to. Nothing else can open a closed section.
     expect(HUB).toContain("const closedFor = key => (key === 'partners' && networkOpen ? null : (CLOSED_NAV[key] || null))")
-    expect(HUB).toContain('const networkOpen = maySeeNewNetwork(role)')
+    expect(HUB).toContain('const networkOpen = maySeeNewNetwork(role, networkLoc?.networkUnlock)')
     expect(HUB).not.toContain('if (CLOSED_NAV[activeNav]) {')
     // …before every other branch of screen().
     expect(screen.slice(0, closedAt)).not.toMatch(/if \(.*activeNav/)

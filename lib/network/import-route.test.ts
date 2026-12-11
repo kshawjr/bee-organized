@@ -123,7 +123,12 @@ beforeEach(() => {
 })
 
 describe('who may call them', () => {
-  for (const role of ['owner', 'manager', 'lite_user', 'admin']) {
+  // 2026-12-11 (Kevin): corporate (admin) sees Network everywhere, unconditionally; these seats have no location, so they stay locked.
+  it('corporate (admin): through the gate on import', async () => {
+    h.state.role = 'admin'
+    expect((await send(IMPORT, { location_id: LOC, csv: FILE.join('\n'), mode: 'check' })).body?.error).not.toBe('forbidden')
+  })
+  for (const role of ['owner', 'manager', 'lite_user']) {
     it(`${role}: 403 on import and on add, and not one service read`, async () => {
       h.state.role = role
       expect((await send(IMPORT, { location_id: LOC, csv: FILE.join('\n'), mode: 'check' })).status).toBe(403)
@@ -313,8 +318,8 @@ describe('names and remembered mappings (third follow-up, 2026-11-19)', () => {
     expect(r.body).toMatchObject({ ok: true, added: 2, mappingSaved: false })
   })
 
-  it('only super admins may read the mappings', async () => {
-    for (const role of ['owner', 'manager', 'lite_user', 'admin']) {
+  it('only the Network gate may read the mappings: a seat with no unlocked location is refused', async () => {
+    for (const role of ['owner', 'manager', 'lite_user']) {
       h.state.role = role
       h.state.serviceCalls = []
       expect((await getMappings()).status).toBe(403)

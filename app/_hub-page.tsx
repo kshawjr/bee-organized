@@ -38,6 +38,7 @@ import { originalEngagementIds } from '@/components/hive/shared/engagementStatus
 import { liveInvoices } from '@/components/hive/shared/invoiceDeleted'
 import { liveJobs } from '@/components/hive/shared/jobDeleted'
 import BeeHub from '@/components/BeeHub'
+import { loadNetworkUnlockById } from '@/lib/network/access'
 
 function mapRole(dbRole: string | null | undefined): {
   role: string
@@ -763,6 +764,11 @@ export default async function HubPage({
       }
     }
 
+    // Network & Nurture unlock (lib/network/access.ts): the two dates the
+    // menu's gate reads. Own error-tolerant read: network_unlocked_at may not
+    // be migrated yet, and a failure reads as locked, never as a broken page.
+    const currentNetworkUnlock = (await loadNetworkUnlockById(supabase, [hubUser.location_id]))[hubUser.location_id] || null
+
     if (locRow) {
       currentSubscription = {
         subscription_status: locRow.subscription_status || 'deferred',
@@ -796,6 +802,7 @@ export default async function HubPage({
         mailchimp_account_name: locRow.mailchimp_account_name || null,
         mailchimp_list_id: locRow.mailchimp_list_id || null,
         mailchimp_list_name: locRow.mailchimp_list_name || null,
+        networkUnlock: currentNetworkUnlock,
         payment_source: locRow.payment_source || 'none',
         subscription_status: locRow.subscription_status || 'deferred',
         subscription_plan: locRow.subscription_plan || null,
@@ -947,6 +954,9 @@ export default async function HubPage({
         }
       }
     }
+
+    // Network & Nurture unlock per location, for view-as (lib/network/access.ts).
+    const networkUnlockById = await loadNetworkUnlockById(supabaseService)
 
     const { data: allUsers, error: usersErr } = await supabaseService
       .from('hub_users')
@@ -1101,6 +1111,7 @@ export default async function HubPage({
         replyToEmail: row.reply_to_email || '',
         path: '',
         jobberConnected: !!row.jobber_account_id,
+        networkUnlock: networkUnlockById[row.id] || null,
         jobberAccountId: row.jobber_account_id || null,
         jobberAccountName: row.jobber_account_name || null,
         jobberInitialImportCompletedAt: row.jobber_initial_import_completed_at || null,

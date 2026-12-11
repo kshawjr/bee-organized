@@ -89,6 +89,7 @@ vi.mock('@/lib/supabase-server', () => ({
 vi.mock('@/lib/network/access', () => ({
   NEW_NETWORK_ROLES: h.state.gateRoles,
   maySeeNewNetwork: (role: unknown) => typeof role === 'string' && h.state.gateRoles.includes(role),
+  callerMaySeeNewNetwork: async (caller: any) => !!caller && typeof caller.role === 'string' && h.state.gateRoles.includes(caller.role),
 }))
 
 import * as partnerTags from '@/app/api/partner-tags/route'
@@ -105,6 +106,7 @@ import * as netList from '@/app/api/network/list/route'
 import * as netNurturing from '@/app/api/network/nurturing/route'
 import * as netImport from '@/app/api/network/import/route'
 import * as netSummary from '@/app/api/network/summary/route'
+import { withoutNetworkUnlock } from '@/lib/network/network-unlock-footprint'
 
 const HOME = 'a0000000-0000-4000-8000-000000000001'
 const AWAY = 'b0000000-0000-4000-8000-000000000002'
@@ -332,11 +334,13 @@ describe('nothing else changes, by fingerprint', () => {
     'app/api/lookups/reorder/route.ts': 'd43783aa33265f84',
     'app/api/reminders/[id]/route.ts': '92ef8d8175d0c9cb',
     'lib/network/route-access.ts': '43d00dcbcb3640f5',
-    'lib/network/access.ts': '2c76af86bf29a472',
+    // Refreshed ON PURPOSE 2026-12-11 (Kevin): the Network unlock rewrote the gate — super admins and
+    // corporate everywhere, everyone else once their location unlocks it. Was 2c76af86bf29a472.
+    'lib/network/access.ts': '5d0490d4485fbd22',
   }
   for (const [f, sha] of Object.entries(AT_MAIN)) {
     it(`${f}`, () => {
-      expect(createHash('sha256').update(withoutNotFoundFix(f, readFileSync(join(process.cwd(), f), 'utf8'))).digest('hex').slice(0, 16)).toBe(sha)
+      expect(createHash('sha256').update(withoutNotFoundFix(f, withoutNetworkUnlock(f, readFileSync(join(process.cwd(), f), 'utf8')))).digest('hex').slice(0, 16)).toBe(sha)
     })
   }
 })

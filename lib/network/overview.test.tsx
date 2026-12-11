@@ -96,11 +96,14 @@ describe('who may read it', () => {
     expect(j.notStarted).toEqual(['Camden']) // a deleted contact does not count as a start
     expect(h.state.calls.every((c) => c.op === 'select')).toBe(true)
   })
-  it('owner, manager, read-only and corporate (until the un-grey): 403, and nothing of any location is read', async () => {
-    for (const role of ['owner', 'manager', 'lite_user', 'admin']) {
+  // 2026-12-11 (Kevin): Network unlocks per location, but every location's
+  // numbers are never an owner's: whatever their own location, they get 403
+  // and nothing of any location is read beyond their own unlock date.
+  it('owner, manager, read-only: 403, and nothing of any location is read', async () => {
+    for (const role of ['owner', 'manager', 'lite_user']) {
       h.state.role = role; h.state.calls = []
       expect((await route.GET()).status, role).toBe(403)
-      expect(h.state.calls.map((c) => c.table), role).toEqual(['hub_users'])
+      expect(h.state.calls.map((c) => c.table), role).toEqual(['hub_users', 'locations']) // who they are, then their own location's unlock date
     }
     h.state.role = null
     expect((await route.GET()).status).toBe(401)

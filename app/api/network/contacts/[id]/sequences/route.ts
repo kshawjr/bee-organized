@@ -27,7 +27,7 @@ import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
 import { loadCaller } from '@/lib/crm'
 import { readOnlyWriteBlock } from '@/lib/read-only-access'
-import { maySeeNewNetwork } from '@/lib/network/access'
+import { callerMaySeeNewNetwork } from '@/lib/network/access'
 import { mayReadNetworkLocation, networkWriteVerdict, READ_ONLY_ANSWER } from '@/lib/network/route-access'
 import { partnerSequencesView, startPartnerSequence, stopPartnerSequence } from '@/lib/network/partner-sequence-start'
 
@@ -46,7 +46,7 @@ async function gate() {
   const supabase = await createServerSupabaseClient()
   const caller = await loadCaller(supabase)
   if (!caller) return { caller: null, refuse: NextResponse.json({ error: 'unauthorized' }, { status: 401 }) }
-  if (!maySeeNewNetwork(caller.role)) return { caller: null, refuse: NextResponse.json({ error: 'forbidden' }, { status: 403 }) }
+  if (!(await callerMaySeeNewNetwork(caller, supabaseService))) return { caller: null, refuse: NextResponse.json({ error: 'forbidden' }, { status: 403 }) }
   return { caller, refuse: null }
 }
 

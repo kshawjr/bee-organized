@@ -100,17 +100,23 @@ describe('who may read it', () => {
     expect((await get()).status).toBe(401)
     expect(serviceReads()).toEqual([])
   })
-  it.each([['owner', LOC_A], ['manager', LOC_A], ['lite_user', LOC_A], ['admin', null]])('%s: 403, and no contact is read for them', async (role, loc) => {
+  // 2026-12-11 (Kevin): Network unlocks per location (lib/network/access.ts).
+  // LOC_A has no unlock date here, so it is locked.
+  it.each([['owner', LOC_A], ['manager', LOC_A], ['lite_user', LOC_A]])('%s at a locked location: 403, and nothing read but their own location', async (role, loc) => {
     as(role, loc)
     const res = await get()
     expect(res.status).toBe(403)
     expect(await res.json()).toEqual({ error: 'forbidden' })
-    expect(serviceReads()).toEqual([])
+    expect(serviceReads().map((c: any) => c.table)).toEqual(['locations'])
   })
-  it("an owner asking for their OWN location is still 403: the list is not theirs yet", async () => {
+  it("an owner asking for their OWN locked location is 403: the list is not theirs yet", async () => {
     as('owner', LOC_A)
     expect((await get(`?location_id=${LOC_A}`)).status).toBe(403)
-    expect(serviceReads()).toEqual([])
+    expect(serviceReads().map((c: any) => c.table)).toEqual(['locations'])
+  })
+  it('corporate (admin): 200, every location, unconditionally', async () => {
+    as('admin', null)
+    expect((await get()).status).toBe(200)
   })
   it('super admin: 200', async () => {
     as('super_admin')

@@ -76,7 +76,12 @@ const ROLES: Role[] = [
   { label: 'corporate',   role: 'admin',       props: { initialRole: 'corporate', initialFranchiseRole: 'owner',   currentUser: { id: 'c', email: 'c@x.com', name: 'Cora Corp', role: 'admin', locationId: null } } },
   { label: 'super admin', role: 'super_admin', props: { initialRole: 'super_admin', initialFranchiseRole: 'owner', currentUser: { id: 's', email: 's@x.com', name: 'Sam Super', role: 'super_admin', locationId: null } } },
 ]
-const SHUT = ROLES.filter(r => r.label !== 'super admin')
+// 2026-12-11 (Kevin): corporate sees Network everywhere, like a super admin;
+// owners, managers and read-only only once their own location has unlocked it.
+// These mounts have no unlocked location, so those three stay shut.
+const SHUT = ROLES.filter(r => !['super admin', 'corporate'].includes(r.label))
+const CORP = ROLES[3]
+const UNLOCK = { network_unlocked_at: '2026-12-11T10:43:49Z', mailchimp_first_sync_at: null }
 const SUPER = ROLES[4]
 
 let host: HTMLElement
@@ -191,12 +196,15 @@ const reminderButton = (within: Element | Document = document.body) =>
 
 describe('the gate is one rule', () => {
   it('the roles in these mounts are the roles the rule is asked about', () => {
-    expect(ROLES.map(r => [r.label, maySeeNewNetwork(r.props.initialRole)])).toEqual([
-      ['owner', false], ['manager', false], ['read-only', false], ['corporate', false], ['super admin', true],
+    expect(ROLES.map(r => [r.label, maySeeNewNetwork(r.props.initialRole, null)])).toEqual([
+      ['owner', false], ['manager', false], ['read-only', false], ['corporate', true], ['super admin', true],
+    ])
+    expect(ROLES.map(r => [r.label, maySeeNewNetwork(r.props.initialRole, UNLOCK)])).toEqual([
+      ['owner', true], ['manager', true], ['read-only', true], ['corporate', true], ['super admin', true],
     ])
   })
   it('the menu and the page ask the same question, and Network is its only exception', () => {
-    expect(HUB).toContain('const networkOpen = maySeeNewNetwork(role)')
+    expect(HUB).toContain('const networkOpen = maySeeNewNetwork(role, networkLoc?.networkUnlock)')
     expect(HUB).toContain("const closedFor = key => (key === 'partners' && networkOpen ? null : (CLOSED_NAV[key] || null))")
     expect(HUB).toContain('soon: !!closedFor(item.key), note: closedFor(item.key)?.note,')
     expect(HUB).toContain('newList={networkOpen}')
@@ -224,6 +232,22 @@ describe('1 · the menu item', () => {
     await click(item('partners'))
     expectNewList()
     expect(window.location.pathname).toBe('/network')
+  })
+  it('corporate: a live item that opens the new list, with no location of its own', async () => {
+    await mount(CORP.props)
+    await click(item('partners'))
+    expectNewList()
+    expect(window.location.pathname).toBe('/network')
+  })
+  for (const r of SHUT) it(`${r.label} at a location that has unlocked Network: a live item that opens the new list`, async () => {
+    await mount({ ...r.props, currentLocation: { id: KC, name: 'Kansas City', networkUnlock: UNLOCK } })
+    expect(item('partners').tagName).toBe('BUTTON')
+    await click(item('partners'))
+    expectNewList()
+  })
+  it('an owner whose location only has the first-sync date (before the migration) is open too', async () => {
+    await mount({ ...SHUT[0].props, currentLocation: { id: KC, name: 'Kansas City', networkUnlock: { network_unlocked_at: null, mailchimp_first_sync_at: '2026-12-11T10:43:49Z' } } })
+    expect(item('partners').tagName).toBe('BUTTON')
   })
 })
 
@@ -331,7 +355,7 @@ describe('a super admin viewing as someone else sees what they see', () => {
     // `role` is the app's acted-as role: view-as sets it (setRole) to the role
     // of the person picked, and the gate reads nothing else.
     expect(HUB).toContain('const [role, setRole]                     = useState(initialRole ?? \'super_admin\')')
-    expect(HUB).toContain('const networkOpen = maySeeNewNetwork(role)')
+    expect(HUB).toContain('const networkOpen = maySeeNewNetwork(role, networkLoc?.networkUnlock)')
   })
 
   // A REAL view-as session, driven through the app's own controls (slice 4
@@ -380,6 +404,18 @@ describe('a super admin viewing as someone else sees what they see', () => {
       expect(networkRead(), 'a read of the new list while viewing as them').toBe(false)
     })
   }
+
+  it('viewing as Olive Owner at a location that HAS unlocked Network: it stays open, as she sees it', async () => {
+    await mount({ ...SUPER.props, initialRoute: 'network', initialUsers: USERS, initialLocations: [{ id: KC, name: 'Kansas City', state: 'MO', crmStatus: 'active', networkUnlock: UNLOCK }] })
+    await openPicker()
+    await click(byText(/Olive Owner/))
+    await click(document.body.querySelector('button[aria-label="Account and scope"]'))
+    expect(byText(/Return to yourself/), 'now viewing as her').toBeTruthy()
+    await click(document.body.querySelector('button[aria-label="Account and scope"]'))
+    expect(item('partners').tagName).toBe('BUTTON')
+    await click(item('partners'))
+    expectNewList()
+  })
 
   it('Return to yourself brings the new list back', async () => {
     await mount({ ...SUPER.props, initialRoute: 'network', initialUsers: USERS })

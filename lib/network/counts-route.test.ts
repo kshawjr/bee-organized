@@ -93,7 +93,12 @@ describe('GET /api/network/counts', () => {
     expect((await get(`?location_id=${LOC}`)).status).toBe(500)
   })
 
-  for (const role of ['admin', 'owner', 'manager', 'lite_user']) {
+  // 2026-12-11 (Kevin): corporate (admin) sees Network everywhere, unconditionally; these seats have no location, so they stay locked.
+  it('corporate (admin) → 200', async () => {
+    as('admin')
+    expect((await get(`?location_id=${LOC}`)).status).toBe(200)
+  })
+  for (const role of ['owner', 'manager', 'lite_user']) {
     it(`${role} → 403, and nothing is counted for them`, async () => {
       as(role)
       expect((await get(`?location_id=${LOC}`)).status).toBe(403)

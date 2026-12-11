@@ -75,6 +75,7 @@ vi.mock('@/lib/supabase-server', () => ({
 vi.mock('@/lib/network/access', () => ({
   NEW_NETWORK_ROLES: h.state.gateRoles,
   maySeeNewNetwork: (role: unknown) => typeof role === 'string' && h.state.gateRoles.includes(role),
+  callerMaySeeNewNetwork: async (caller: any) => !!caller && typeof caller.role === 'string' && h.state.gateRoles.includes(caller.role),
 }))
 
 import * as followUp from '@/app/api/network/nurturing/[id]/follow-up/route'

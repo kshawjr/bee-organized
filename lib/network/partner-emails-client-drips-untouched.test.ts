@@ -23,9 +23,9 @@ const TABLE = 'lead_' + 'drip_progress'
 // it on purpose (the Emails screen), so it is compared with slice 3 taken
 // back out, exactly (lib/network/partner-emails-hub-footprint.ts).
 const sha = (f: string) => createHash('sha256').update(
-  f === 'components/BeeHub.jsx' ? withoutPartnerEmailsSlice3(readFileSync(join(ROOT, f), 'utf8'))
+  f === 'components/BeeHub.jsx' ? withoutPartnerEmailsSlice3(withoutNetworkUnlock(f, readFileSync(join(ROOT, f), 'utf8')))
     // the footer-intent edits (2026-11-22) to the senders, taken back out exactly
-    : withoutFooterIntent(f, readFileSync(join(ROOT, f), 'utf8')),
+    : withoutFooterIntent(f, withoutNetworkUnlock(f, readFileSync(join(ROOT, f), 'utf8'))),
 ).digest('hex').slice(0, 16)
 
 // Every file under app/ lib/ components/ scripts/ migrations/ naming the
@@ -192,6 +192,7 @@ import { NextRequest } from 'next/server'
 import { GET as mastersGET } from '@/app/api/drip-paths/masters/route'
 import { GET as locPathsGET, PATCH as locPathsPATCH } from '@/app/api/locations/[id]/drip-paths/route'
 import { POST as onboardingPathsPOST } from '@/app/api/locations/[id]/paths/route'
+import { withoutNetworkUnlock } from './network-unlock-footprint'
 
 const req = (url: string, body?: unknown) => new NextRequest(url, body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
 const MASTERS = ['organizing-a', 'moving-b', 'returning-c', 'partner-introduction', 'partner-power-introduction'].map((k, i) => ({ id: 'm' + i, path_key: k, name: k, is_active: true, is_master: true }))

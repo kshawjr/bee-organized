@@ -417,9 +417,11 @@ export async function syncWebsiteLeadsToMailchimp(
     // Nobody needed sending. On the first sync (confirmed above) the set-up
     // is finished all the same: the date is saved, once.
     if (first) {
-      const set = await db.from('locations').update({ mailchimp_first_sync_at: new Date(now()).toISOString() })
+      const at = new Date(now()).toISOString()
+      const set = await db.from('locations').update({ mailchimp_first_sync_at: at })
         .eq('id', locationUuid).is('mailchimp_first_sync_at', null).select('id')
       if (set?.error) return { ran: true, first, complete: false, stopReason: `record_not_saved: ${clean(set.error.message)}`, ...emptyReport(), skipped, heldBack, tagsHeld }
+      await stampNetworkUnlocked(db, locationUuid, at)
     }
     return queuePartners({ ran: true, first, complete: true, ...emptyReport(), skipped, heldBack, tagsHeld })
   }
@@ -550,12 +552,15 @@ export async function syncWebsiteLeadsToMailchimp(
   // once (never moved by a later run). A run that stopped partway sets
   // nothing, so the next press asks again — for the people still to go.
   if (first && report.complete) {
-    const set = await db.from('locations').update({ mailchimp_first_sync_at: stampNow() })
+    const at = stampNow()
+    const set = await db.from('locations').update({ mailchimp_first_sync_at: at })
       .eq('id', locationUuid).is('mailchimp_first_sync_at', null).select('id')
     if (set?.error) {
       // Everything went, but the date did not land: say so; the next press
       // will simply ask for confirmation again (with nothing left to send).
       report.stopReason = `record_not_saved: ${clean(set.error.message)}`
+    } else {
+      await stampNetworkUnlocked(db, locationUuid, at)
     }
   }
   // Everything went and the set-up is finished (the date landed): partners.
@@ -563,6 +568,28 @@ export async function syncWebsiteLeadsToMailchimp(
   // The run's summary, for Vercel's logs (no addresses, no token).
   console.info('[mailchimp-push]', JSON.stringify({ location: loc.location_id || locationUuid, first, complete: done.complete, added: done.pushed, already: done.alreadyThere, failed: done.failed, said_no: done.saidNo, held_back: done.heldBack, remaining: done.remaining, skipped, tags_held: tagsHeld, partners_queued: done.partnersQueued ?? 0, stop: done.stopReason || null }))
   return done
+}
+
+// ── Network unlock (Kevin, 2026-12-11) ───────────────────────
+// A finished first sync opens Network & Nurture for everyone at the location
+// (lib/network/access.ts). network_unlocked_at gets the same moment as
+// mailchimp_first_sync_at, but unlike it is NEVER cleared: disconnect,
+// reconnect and audience switches (lib/mailchimp-connection-write.ts) leave it
+// alone, so Network never locks again. Set once (only where still empty).
+// Its own statement, and a failure is only logged: until
+// migrations/network_unlocked_at.sql is run the column does not exist, and a
+// first sync must never fail for it. The gate also reads the first-sync date,
+// so a stamp that did not land still opens Network today.
+export async function stampNetworkUnlocked(db: any, locationUuid: string, at: string): Promise<boolean> {
+  try {
+    const r = await db.from('locations').update({ network_unlocked_at: at })
+      .eq('id', locationUuid).is('network_unlocked_at', null).select('id')
+    if (r?.error) { console.warn('[network-unlock] not stamped:', String(r.error.message || '').slice(0, 200)); return false }
+    return true
+  } catch (err: any) {
+    console.warn('[network-unlock] not stamped:', String(err?.message || err).slice(0, 200))
+    return false
+  }
 }
 
 // ── Mailchimp writes, with retries ────────────────────────────

@@ -7,7 +7,7 @@
 // Network that writes.
 //
 // WHO MAY CALL IT: the same one rule as the list, lib/network/access.ts —
-// super admins only, for now. Everyone else gets 403 before anything is read.
+// the Network gate. Everyone it refuses gets 403 before anything is read.
 //
 // ── PATCH: THE SAVING RULE ──────────────────────────────────────────────────
 // Body: { changes: { <field>: { from, to } } }
@@ -60,7 +60,7 @@ import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
 import { loadCaller } from '@/lib/crm'
 import { readOnlyWriteBlock } from '@/lib/read-only-access'
-import { maySeeNewNetwork } from '@/lib/network/access'
+import { callerMaySeeNewNetwork } from '@/lib/network/access'
 import { mayReadNetworkLocation, networkWriteVerdict, READ_ONLY_ANSWER } from '@/lib/network/route-access'
 import type { Caller } from '@/lib/crm'
 import { planContactAdds, ADD_KEYS } from '@/lib/network/contact-adds'
@@ -85,7 +85,7 @@ async function gate() {
   const supabase = await createServerSupabaseClient()
   const caller = await loadCaller(supabase)
   if (!caller) return { caller: null, refuse: NextResponse.json({ error: 'unauthorized' }, { status: 401 }) }
-  if (!maySeeNewNetwork(caller.role)) return { caller: null, refuse: NextResponse.json({ error: 'forbidden' }, { status: 403 }) }
+  if (!(await callerMaySeeNewNetwork(caller, supabaseService))) return { caller: null, refuse: NextResponse.json({ error: 'forbidden' }, { status: 403 }) }
   return { caller, refuse: null }
 }
 

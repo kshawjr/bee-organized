@@ -46,11 +46,16 @@ const PENDING: Record<string, string> = {
     'migrations/mailchimp_said_no_read.sql not run; saidNoHistoryState reads it alone and answers "unreadable" on the error, which holds every first sync (fail closed)',
   'lib/mailchimp-said-no.ts locations.mailchimp_said_no_read_list':
     'migrations/mailchimp_said_no_read.sql not run; same read as mailchimp_said_no_read_at',
+  'lib/network/access.ts locations.network_unlocked_at':
+    'migrations/network_unlocked_at.sql not run; callerMaySeeNewNetwork and loadNetworkUnlockById read it, and on the error read mailchimp_first_sync_at alone (no date at all reads as locked)',
 }
 
 // Filters on a column a migration has not added yet, on the same terms.
 // (mailchimp_progress_dates.sql was run 2026-11-26; its lines are gone.)
-const PENDING_FILTERS: Record<string, string> = {}
+const PENDING_FILTERS: Record<string, string> = {
+  'lib/mailchimp-sync.ts locations.network_unlocked_at (.is)':
+    'migrations/network_unlocked_at.sql not run; stampNetworkUnlocked only logs the error, and a first sync never fails for it',
+}
 
 // ── Known faults, found by this test the day it was written ──────────────
 // NOT acceptable, NOT fixed here (outside the change that added this file),

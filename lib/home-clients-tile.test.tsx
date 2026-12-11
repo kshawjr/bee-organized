@@ -138,10 +138,10 @@ describe('clicking it opens the full client list', () => {
       expect(window.localStorage.getItem(LENS_KEY)).toBe('clients')
       const moved = main().querySelector('[data-testid="clients-nurturing-moved"]')
       // Network & Nurture slice 9 (2026-11-20): for whoever can open the new
-      // Nurturing tab (super admins, until the un-grey) the Nurturing band is
-      // replaced by a note pointing there. All three clients here are Nurturing,
-      // so a super admin sees the note and no band; everyone else, the band.
-      if (label === 'super_admin') {
+      // Nurturing tab the Nurturing band is replaced by a note pointing there.
+      // 2026-12-11: super admins and corporate everywhere; these owners' mounts
+      // unlock no location, so they still see the band.
+      if (label === 'super_admin' || label === 'corporate') {
         expect(moved).toBeTruthy()
         expect(bands().length).toBe(0)
         return

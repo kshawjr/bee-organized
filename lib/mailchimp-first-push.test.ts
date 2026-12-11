@@ -26,6 +26,7 @@ import { buildReview, type ReviewLead, type StoredChoice } from './mailchimp-rev
 import { emailKey } from './mailchimp-rules'
 import { enforceRealRules } from './db-rules-check'
 import { syncResultWords } from '@/components/settings/MailchimpSyncAnswer'
+import { withoutNetworkUnlock } from './network/network-unlock-footprint'
 
 const LOC = '11111111-1111-4111-8111-111111111111'
 const LIST = 'list1'
@@ -345,7 +346,7 @@ describe('P2. a first sync refuses without a matching count, audience and flows'
     for (const m of body.members) { expect(m.status).toBe('subscribed'); expect(m.merge_fields).toEqual({ FNAME: expect.any(String), LNAME: 'Doe' }) }
     // A finished first sync sets the location's first-sync date — and writes nothing to sync_log.
     expect(firstSyncAt(s)).toEqual(expect.any(String))
-    expect(s.dbx.writes.filter((w) => w.table === 'locations')).toEqual([{ table: 'locations', op: 'update', patch: { mailchimp_first_sync_at: expect.any(String) } }])
+    expect(s.dbx.writes.filter((w) => w.table === 'locations')).toEqual([{ table: 'locations', op: 'update', patch: { mailchimp_first_sync_at: expect.any(String) } }, { table: 'locations', op: 'update', patch: { network_unlocked_at: s.dbx.writes.find((w: any) => w.table === 'locations')!.patch.mailchimp_first_sync_at } }])
     expect(s.dbx.tables.sync_log).toEqual([])
   })
   it('once a run has completed, later runs need no confirm (and still check the flows)', async () => {
@@ -828,7 +829,7 @@ describe('slice 6 changed BeeHub.jsx in the Mailchimp card only', () => {
     // 2026-11-25: brought up to date with main 36d0752 (the Slack and Jobber
     // screens). Slice 6 touches none of their lines.
     const then = execSync('git show 36d0752:components/BeeHub.jsx', { cwd: process.cwd(), maxBuffer: 1 << 27 }).toString()
-    expect(sha(withoutMailchimpSendSlice6(readFileSync(join(process.cwd(), 'components/BeeHub.jsx'), 'utf8')))).toBe(sha(then))
+    expect(sha(withoutMailchimpSendSlice6(withoutNetworkUnlock('components/BeeHub.jsx', readFileSync(join(process.cwd(), 'components/BeeHub.jsx'), 'utf8'))))).toBe(sha(then))
   })
 })
 

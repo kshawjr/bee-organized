@@ -80,7 +80,8 @@ const ROLES: Role[] = [
   { label: 'corporate',   role: 'admin',       props: { initialRole: 'corporate', initialFranchiseRole: 'owner',   currentUser: { id: 'c', email: 'c@x.com', name: 'Cora Corp', role: 'admin', locationId: null } } },
   { label: 'super admin', role: 'super_admin', props: { initialRole: 'super_admin', initialFranchiseRole: 'owner', currentUser: { id: 's', email: 's@x.com', name: 'Sam Super', role: 'super_admin', locationId: null } } },
 ]
-const SHUT = ROLES.filter(r => r.label !== 'super admin')
+// 2026-12-11 (Kevin): corporate sees Network everywhere; these mounts unlock no location.
+const SHUT = ROLES.filter(r => !['super admin', 'corporate'].includes(r.label))
 const SUPER = ROLES[4]
 
 let host: HTMLElement

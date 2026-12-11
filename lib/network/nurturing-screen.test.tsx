@@ -288,7 +288,7 @@ describe('read only', () => {
     await press($('[data-page="next"]')!)
     expect(calls.length).toBeGreaterThan(2)
     expect(calls.every((c) => c.method === 'GET')).toBe(true)
-    expect(text('[data-preview-note]')).toContain('Only super admins')
+    expect($('[data-preview-note]')).toBeNull() // 2026-12-11: no super-admin preview line
   })
   it('the person view is not the partner sheet, and imports nothing that saves', () => {
     const src = (f: string) => readFileSync(join(process.cwd(), f), 'utf8')

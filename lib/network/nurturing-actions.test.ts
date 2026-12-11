@@ -285,10 +285,11 @@ describe('the tag must belong here', () => {
   })
 })
 
-describe('super admins only', () => {
-  it('owner, manager, read-only and corporate get 403 on both writes and change nothing', async () => {
+describe('the Network gate', () => {
+  // 2026-12-11 (Kevin): corporate (admin) sees Network everywhere, unconditionally; these seats have no location, so they stay locked.
+  it('owner, manager and read-only with no unlocked location get 403 on both writes and change nothing', async () => {
     const before = fingerprint()
-    for (const role of ['owner', 'manager', 'lite_user', 'admin']) {
+    for (const role of ['owner', 'manager', 'lite_user']) {
       as(role)
       expect((await post({ ...ALL, confirmed: true, expected: 18815 })).status, role).toBe(403)
       expect((await follow(pid(5), { due_on: '2026-12-01', note: 'x' })).status, role).toBe(403)
