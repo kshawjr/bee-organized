@@ -86,6 +86,7 @@ import { markFor, locationReady } from './mailchimp-waiting'
 import { DUPLICATE_REASONS } from './network/nurturing'
 import { scrub } from './mailchimp-audience-look'
 import { TAG_CATEGORY } from './tags'
+import { partnerBlock } from './mailchimp-partners-first'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** How often the worker runs (vercel.json), and what the Mailchimp screen promises. */
@@ -258,13 +259,6 @@ export type LiveReport = {
   preview?: PreviewLine[]
 }
 
-async function partnerBlock(db: any, partnerId: string): Promise<string | null> {
-  try {
-    const { data, error } = await db.rpc('partner_send_block_reason', { p_partner_id: partnerId })
-    if (error) return 'check_failed'
-    return data === null || data === undefined ? null : String(data)
-  } catch { return 'check_failed' }
-}
 
 const rkey = (kind: string, id: string) => `${kind}:${id}`
 
@@ -546,6 +540,9 @@ async function runLocation(locationUuid: string, changedKeys: string[], sentByRe
       const [fn, ln] = row.first_name || row.last_name ? [String(row.first_name || ''), String(row.last_name || '')] : splitName(row.name)
       wants.set(key, { key, email: k, state: 'in', kind: 'lead', fname: fn, lname: ln, createdAt: String(row.created_at || ''), buyer: st?.buyer || 'Bee Hub: Never', stage: st?.stage ?? null, own: st?.own || [], restore: BEE_HUB_ARCHIVED.has(String(row.mailchimp_status || '')) })
     }
+    // A partner is never sent before the full read of old unsubscribes is done
+    // for this audience (the same hold as a lead's first sync). Unreadable is not done.
+    const historyDone = allPartnerIds.length ? (await (deps.historyStateImpl || saidNoHistoryState)(db, locationUuid)) === 'done' : true
     for (let i = 0; i < allPartnerIds.length; i += 200) {
       const { data, error } = await db.from('partners').select('id, location_id, email, name, first_name, last_name, network_types, deleted_at, created_at').in('id', allPartnerIds.slice(i, i + 200))
       if (error) throw new Error(error.message)
@@ -555,6 +552,7 @@ async function runLocation(locationUuid: string, changedKeys: string[], sentByRe
         const key = rkey('partner', p.id)
         const k = emailKey(p.email)
         if (p.location_id !== locationUuid || p.deleted_at || !k) { wants.set(key, { key, state: 'out', why: p.location_id !== locationUuid ? 'moved_away' : p.deleted_at ? 'deleted' : 'no_email', email: k }); continue }
+        if (!historyDone) { wants.set(key, { key, state: 'hold', reason: 'said_no_read_pending', why: 'said_no_read_pending', email: k }); continue }
         const block = await blockOf(db, p.id)
         if (block === 'check_failed') { wants.set(key, { key, state: 'hold', reason: 'mailchimp_unreadable', why: 'partner_check_failed', email: k }); continue }
         if (block === 'unsubscribed' || block === 'address_unsubscribed') { wants.set(key, { key, state: 'no', why: 'said_no', email: k }); continue }

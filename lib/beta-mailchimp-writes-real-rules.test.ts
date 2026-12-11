@@ -120,6 +120,8 @@ const RUN_TIME: Record<string, string> = {
   // 2026-11-29: the one live sync — its waiting marks and write-backs, and its record of what was sent.
   'lib/mailchimp-live.ts leads update': 'lib/mailchimp-live.test.ts runs every run through enforceRealRules',
   'lib/mailchimp-live.ts mailchimp_sent upsert': 'lib/mailchimp-live.test.ts runs every run through enforceRealRules',
+  // 2026-12-11, the partner gap: a finished Finish set-up press puts never-sent partners on the live sync's list.
+  'lib/mailchimp-partners-first.ts mailchimp_changes upsert': 'lib/mailchimp-live.test.ts runs queuePartnersForMailchimp through enforceRealRules',
 }
 
 describe('every Mailchimp write in the source names real columns and values the rules accept', () => {

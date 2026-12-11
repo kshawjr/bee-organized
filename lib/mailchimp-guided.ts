@@ -20,6 +20,7 @@
 // sends anyone over.
 
 import { reviewTally, matchedByPhone, type ReviewModel } from './mailchimp-review'
+import { partnerQueueWords } from './mailchimp-partners-first'
 
 // The design's four steps after the overview (step 0, not numbered).
 export const STEP_NAMES = ['Your Mailchimp', 'Into Bee Hub', 'Over to Mailchimp', 'Your decision'] as const
@@ -172,6 +173,7 @@ export function finishLines(inn: any, out: any, listName: string, flowsWords?: (
       outgoing.push({ tone: 'big', text: `Nobody needed sending over to ${list}` })
       outgoing.push({ tone: 'quiet', text: 'Everyone who can go is already there. No email was sent from Bee Hub.' })
       if (out.already > 0) outgoing.push({ tone: 'quiet', text: `${peopleWords(out.already)} turned out to be in your Mailchimp already.` })
+      partnerLines(out, list, outgoing)
     } else {
       outgoing.push({ tone: 'big', text: `${peopleWords(out.pushed)} sent over to ${list}` })
       outgoing.push({ tone: 'quiet', text: 'No email was sent from Bee Hub.' })
@@ -180,9 +182,18 @@ export function finishLines(inn: any, out: any, listName: string, flowsWords?: (
       if (Array.isArray(out.tags_held) && out.tags_held.length) outgoing.push({ tone: 'quiet', text: `Left off, because they start an email in Mailchimp: ${out.tags_held.join(', ')}.` })
       if (out.failed > 0) { outgoing.push({ tone: 'amber', text: `Mailchimp turned down ${peopleWords(out.failed)}. You’ll see who on your Mailchimp page.` }); allWell = false }
       if (out.remaining > 0 || out.complete === false) { outgoing.push({ tone: 'amber', text: `Bee Hub stopped partway${out.remaining > 0 ? `, with ${peopleWords(out.remaining)} still to go` : ''}. The rest go over the next time you send.` }); allWell = false }
+      else partnerLines(out, list, outgoing)
     }
   }
   return { incoming, outgoing, allWell }
+}
+
+// The Network list's line, once the leads are all done (the partner gap,
+// lib/mailchimp-partners-first.ts). Quiet: it never makes the finish "not well".
+function partnerLines(out: any, list: string, outgoing: Line[]) {
+  const words = partnerQueueWords(out.partners_queued, list)
+  if (words) outgoing.push({ tone: 'quiet', text: words })
+  else if (out.partners_held === 'unreadable') outgoing.push({ tone: 'quiet', text: 'Bee Hub couldn’t check your Network list just now, so nobody on it has gone over yet. Press Finish set-up again to try.' })
 }
 
 // The finish's one tag line, in plain words.

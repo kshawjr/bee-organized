@@ -13,6 +13,7 @@
 //                  stopped partway — never reported as done.
 
 import { T as HT } from '@/components/hive/shared/tokens'
+import { partnerQueueWords } from '@/lib/mailchimp-partners-first'
 
 const n = (x) => Number(x || 0).toLocaleString('en-US')
 const people = (x) => `${n(x)} ${x === 1 ? 'person' : 'people'}`
@@ -57,10 +58,13 @@ export function syncResultWords(r, listName) {
     const why = String(r.stopped || '').startsWith('flows_changed') ? ' A Mailchimp flow changed while sending, so Bee Hub stopped.' : ''
     return `Stopped partway: added ${people(r.pushed)} to ${list}, ${n(r.remaining)} still to go.${why} Nobody is added twice — press Sync now to carry on.${tail ? ' ' + tail + '.' : ''}`
   }
+  // The Network list (the partner gap, 2026-12-11): queued once the leads are done.
+  const net = partnerQueueWords(r.partners_queued, list)
+  const plus = net ? ' ' + net : ''
   if (!r.pushed && !r.already && !r.failed && !saidNo) {
-    return held ? `Nothing new to add. ${tail}.` : `Nothing new to add — everyone ticked is already in ${list}.`
+    return (held ? `Nothing new to add. ${tail}.` : `Nothing new to add — everyone ticked is already in ${list}.`) + plus
   }
-  return `Done: added ${people(r.pushed)} to ${list}.${tail ? ' ' + tail + '.' : ''}`
+  return `Done: added ${people(r.pushed)} to ${list}.${tail ? ' ' + tail + '.' : ''}${plus}`
 }
 
 export function SyncResult({ result, listName }) {

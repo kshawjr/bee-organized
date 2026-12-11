@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { runLiveSync, mergeMember, planMember, partnerTags, LIVE_PROMISE, OLD_STATUS_TAGS, NETWORK_TAG, PARTNER_TAG, VENDOR_TAG, type RecordWant } from './mailchimp-live'
 import { enforceRealRules } from './db-rules-check'
+import { queuePartnersForMailchimp } from './mailchimp-partners-first'
 import { liveClientStatuses } from './mailchimp-sync'
 
 const TEST_LOC = 'a8fe17f6-fd16-4ed3-8730-550a65d69ad6'
@@ -40,10 +41,14 @@ function fakeDb() {
       limit: (n: number) => { lim = n; return q },
       update: (p: any) => { op = 'update'; patch = p; return q },
       delete: () => { op = 'delete'; return q },
-      upsert: (row: any) => {
+      upsert: (rowOrRows: any, o?: { onConflict?: string; ignoreDuplicates?: boolean }) => {
         const t = (T[table] ||= [])
-        const at = t.findIndex((r) => r.list_id === row.list_id && r.email_key === row.email_key)
-        if (at >= 0) t[at] = { ...t[at], ...row }; else t.push({ ...row })
+        const cols = (o?.onConflict || 'list_id,email_key').split(',')
+        for (const row of Array.isArray(rowOrRows) ? rowOrRows : [rowOrRows]) {
+          const at = t.findIndex((r) => cols.every((c) => r[c] === row[c]))
+          if (at >= 0) { if (!o?.ignoreDuplicates) t[at] = { ...t[at], ...row } }
+          else t.push(table === 'mailchimp_changes' ? { changed_at: iso(NOW - MIN), next_try_at: iso(NOW - MIN), held_since: null, held_reason: null, tries: 0, ...row } : { ...row })
+        }
         return Promise.resolve({ data: null, error: null })
       },
       maybeSingle: () => { single = true; return q },
@@ -506,6 +511,121 @@ describe('partners: the same list and the same worker', () => {
     T.partners[0].deleted_at = iso(NOW); mark('partner', 'P', NOW + 15 * MIN)
     await runLiveSync(mc.deps(NOW + 15 * MIN))
     expect(mc.members.get('p@partner.com')!.status).toBe('archived')
+  })
+})
+
+// The partner gap (Kevin, 2026-12-11): a location's first sync sent leads only;
+// its partners reached Mailchimp only when their record changed. Now the press
+// puts the never-sent partners on this list (lib/mailchimp-partners-first.ts).
+describe('the partner gap: a first sync sends partners as well as leads', () => {
+  const queue = (extra: Record<string, any> = {}) => queuePartnersForMailchimp(fakeDb(), TEST_LOC, { historyStateImpl: async () => 'done', partnerBlockImpl: async (_db: any, id: string) => blocks[id] ?? null, ...extra })
+
+  it('A first sync sends partners as well as leads: every never-sent partner with an email is queued, then sent with its Network tags', async () => {
+    world([], { partners: [partner('P', { network_types: ['partner'] }), partner('V', { network_types: ['vendor'] }), partner('U'), partner('N', { email: null }), partner('D', { deleted_at: iso(NOW) })] })
+    const q = await queue()
+    expect(q).toEqual({ queued: 3, alreadySent: 0, blocked: 0 })
+    expect(T.mailchimp_changes.map((c) => `${c.kind}:${c.record_id}`).sort()).toEqual(['partner:P', 'partner:U', 'partner:V'])
+    const mc = mailchimp()
+    const r = await runLiveSync(mc.deps())
+    expect(r.added).toBe(3)
+    expect(mc.tagsOf('p@partner.com')).toEqual([NETWORK_TAG, PARTNER_TAG].sort())
+    expect(mc.tagsOf('v@partner.com')).toEqual([NETWORK_TAG, VENDOR_TAG].sort())
+    expect(mc.tagsOf('u@partner.com')).toEqual([NETWORK_TAG])
+    expect(T.mailchimp_changes).toEqual([])
+    // Pressed again: everyone already went, nobody is queued twice.
+    expect(await queue()).toEqual({ queued: 0, alreadySent: 3, blocked: 0 })
+    expect(T.mailchimp_changes).toEqual([])
+  })
+
+  it('A partner is checked with partner_send_block_reason before being sent: at the queue, and again at the send', async () => {
+    world([], { partners: [partner('P'), partner('Q'), partner('R')] })
+    blocks = { P: 'unsubscribed', Q: 'check_failed' }
+    const q = await queue()
+    // Blocked: not queued. A check that failed: queued, and the send checks again.
+    expect(q).toEqual({ queued: 2, alreadySent: 0, blocked: 1 })
+    expect(T.mailchimp_changes.map((c) => c.record_id).sort()).toEqual(['Q', 'R'])
+    rpcCalls.length = 0
+    // Blocked between the press and the send: still never sent.
+    blocks = { P: 'unsubscribed', Q: 'check_failed', R: 'no_emails' }
+    const mc = mailchimp()
+    const r = await runLiveSync(mc.deps())
+    expect(mc.members.size).toBe(0)
+    expect(mc.writes()).toEqual([])
+    expect(r.held).toBe(1) // Q, until the check can be made
+  })
+
+  it('the real check is the database function, never either partner unsubscribe store read directly', async () => {
+    world([], { partners: [partner('P')] })
+    const calls: string[] = []
+    const db = fakeDb()
+    const spy = { ...db, rpc: async (n: string, a: any) => { calls.push(n); return db.rpc(n, a) }, from: (t: string) => { calls.push(`from:${t}`); return db.from(t) } }
+    await queuePartnersForMailchimp(spy, TEST_LOC, { historyStateImpl: async () => 'done' })
+    expect(calls).toContain('partner_send_block_reason')
+    expect(calls.filter((c) => /unsub/i.test(c) && c.startsWith('from:'))).toEqual([])
+    const src = readFileSync('lib/mailchimp-partners-first.ts', 'utf8')
+    expect(src).not.toMatch(/from\(['"](partner_unsubscribes|marketing_unsubscribes)['"]\)/)
+    expect(src).not.toMatch(/unsubscribed_at/)
+  })
+
+  it('A partner is never sent before the old-unsubscribe read has finished: not queued, and held at the send', async () => {
+    world([], { partners: [partner('P')] })
+    for (const state of ['not_done', 'unreadable'] as const) {
+      const q = await queue({ historyStateImpl: async () => state })
+      expect(q).toEqual({ queued: 0, alreadySent: 0, blocked: 0, held: 'said_no_read_pending' })
+      expect(T.mailchimp_changes).toEqual([])
+    }
+    // Marked some other way (their record changed) while the read is unfinished: held, nothing sent.
+    mark('partner', 'P')
+    const mc = mailchimp()
+    const r = await runLiveSync(mc.deps(NOW, { historyStateImpl: async () => 'not_done' }))
+    expect(mc.writes()).toEqual([])
+    expect(r.held).toBe(1)
+    expect(T.mailchimp_changes[0].held_reason).toBe('said_no_read_pending')
+    // Read finished: the next run sends them.
+    const r2 = await runLiveSync(mc.deps(NOW + 15 * MIN))
+    expect(r2.added).toBe(1)
+  })
+
+  it('the journey lock applies, fresh: a live sign-up journey holds the queued partners; a tag journey holds that tag', async () => {
+    world([], { partners: [partner('P', { network_types: ['partner'] })] })
+    await queue()
+    const mc = mailchimp(); mc.s.live = ['Welcome']
+    const r = await runLiveSync(mc.deps())
+    expect(mc.members.size).toBe(0); expect(r.held).toBe(1)
+    mc.s.live = []; mc.s.tagFlows = [PARTNER_TAG]
+    const r2 = await runLiveSync(mc.deps(NOW + 15 * MIN))
+    expect(r2.added).toBe(1)
+    expect(mc.tagsOf('p@partner.com')).toEqual([NETWORK_TAG])
+    expect(r2.tagsHeld).toEqual([PARTNER_TAG])
+  })
+
+  it('A partner and a lead on one email stay one Mailchimp contact, and neither one\'s tags remove the other\'s', async () => {
+    // The lead went over in the first sync (no live-sync record of it yet), with its tags.
+    world([lead('A', { email: 'both@x.com' })], { partners: [partner('P', { email: 'both@x.com', network_types: ['vendor'] })], tags: [['A', 'tag-moving']], lookups: [{ id: 'tag-moving', label: 'Moving', category: 'tag', location_id: null }] })
+    const mc = mailchimp({ 'both@x.com': { status: 'subscribed', tags: [B('Never'), B('Nurturing'), 'Moving', 'Owner kept this'] } })
+    await queue()
+    const r = await runLiveSync(mc.deps())
+    expect(r.added).toBe(0)
+    expect(mc.members.size).toBe(1)
+    expect(mc.tagsOf('both@x.com')).toEqual([B('Never'), B('Nurturing'), NETWORK_TAG, VENDOR_TAG, 'Moving', 'Owner kept this'].sort())
+    expect(mc.writes().filter((c) => c.body?.members_to_remove).flatMap((c) => c.body.members_to_remove)).toEqual([])
+    expect(sent('both@x.com')!.records.sort()).toEqual(['lead:A', 'partner:P'])
+    // Then the lead's status moves: Network and Vendor stay.
+    T.jobs.push({ id: 'j1', lead_id: 'A', status: 'active', created_at: iso(NOW) }); mark('lead', 'A', NOW + 15 * MIN)
+    await runLiveSync(mc.deps(NOW + 15 * MIN))
+    expect(mc.tagsOf('both@x.com')).toEqual([B('Active'), B('Never'), NETWORK_TAG, VENDOR_TAG, 'Moving', 'Owner kept this'].sort())
+    // And the partner's type moves: the lead's tags stay.
+    T.partners[0].network_types = ['partner']; mark('partner', 'P', NOW + 30 * MIN)
+    await runLiveSync(mc.deps(NOW + 30 * MIN))
+    expect(mc.tagsOf('both@x.com')).toEqual([B('Active'), B('Never'), NETWORK_TAG, PARTNER_TAG, 'Moving', 'Owner kept this'].sort())
+  })
+
+  it('someone already waiting keeps their place and their hold (never reset by a press)', async () => {
+    world([], { partners: [partner('P')] })
+    T.mailchimp_changes.push({ kind: 'partner', record_id: 'P', changed_at: iso(NOW - DAY), next_try_at: iso(NOW + MIN), held_since: iso(NOW - DAY), held_reason: 'signup_flows_live', tries: 4 })
+    await queue()
+    expect(T.mailchimp_changes).toHaveLength(1)
+    expect(T.mailchimp_changes[0]).toMatchObject({ held_since: iso(NOW - DAY), tries: 4 })
   })
 })
 

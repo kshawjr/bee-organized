@@ -83,6 +83,8 @@ export async function POST(request: NextRequest) {
       held_back: report.heldBack,
       remaining: report.remaining,
       tags_held: report.tagsHeld,
+      partners_queued: report.partnersQueued ?? 0,
+      partners_held: report.partnersHeld ?? null,
       must_pause: report.mustPause ?? null,
       how_to_pause: report.howToPause ?? null,
       confirm: report.confirm

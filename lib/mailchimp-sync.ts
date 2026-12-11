@@ -91,6 +91,7 @@ import { restoreArchivedMember, BEE_HUB_ARCHIVED } from './mailchimp-member-arch
 // as lib/hub-all-overview.ts does, so the arguments stay checked.
 import { deriveClientStatus as deriveClientStatusUntyped } from '@/components/hive/shared/clientStatus'
 import { loadRefusals, recordRefusal, clearRefusal, recordSaidNo, classifyRefusal, isHeld, type Refusal } from './mailchimp-refusals'
+import { queuePartnersForMailchimp } from './mailchimp-partners-first'
 const deriveClientStatus = deriveClientStatusUntyped as (
   person: any,
   openClientIds: Set<string> | null,
@@ -187,6 +188,11 @@ export type SyncReport = {
   heldBack: number            // not sent: Mailchimp refused them before (lib/mailchimp-refusals.ts) and nothing has changed
   remaining: number           // ticked, not yet tried because the run stopped
   tagsHeld: string[]          // tags not carried: they start a live flow
+  // The partner gap (2026-12-11, lib/mailchimp-partners-first.ts): a press that
+  // ran to the end puts this location's never-sent partners on the live sync's
+  // waiting list. They go within 15 minutes; nothing is sent to Mailchimp here.
+  partnersQueued?: number
+  partnersHeld?: 'said_no_read_pending' | 'unreadable'
   errors: Array<{ email_key: string; error: string }>
 }
 
@@ -208,6 +214,7 @@ type Deps = {
   budgetMs?: number
   batchSize?: number
   historyStateImpl?: (db: any, locationUuid: string) => Promise<'done' | 'not_done' | 'unreadable'>
+  partnerBlockImpl?: (db: any, partnerId: string) => Promise<string | null>
 }
 
 // Kept under its old name: the route and its tests call it. It no longer
@@ -228,6 +235,14 @@ export async function syncWebsiteLeadsToMailchimp(
   const reviewOf = deps.loadReviewImpl || loadReview
   const saidNoOf = deps.loadSuppressed || loadSaidNoSet
   const historyOf = deps.historyStateImpl || saidNoHistoryState
+  // Partners, once the leads are all done and the set-up is finished. Never
+  // throws: the lead result stands whatever happens here.
+  const queuePartners = async (r: SyncReport): Promise<SyncReport> => {
+    try {
+      const q = await queuePartnersForMailchimp(db, locationUuid, { historyStateImpl: historyOf, partnerBlockImpl: deps.partnerBlockImpl })
+      return { ...r, partnersQueued: q.queued, ...(q.held ? { partnersHeld: q.held } : {}) }
+    } catch { return { ...r, partnersQueued: 0, partnersHeld: 'unreadable' } }
+  }
 
   // ── 1. The switch ───────────────────────────────────────────
   const { data: loc, error: locErr } = await db
@@ -406,7 +421,7 @@ export async function syncWebsiteLeadsToMailchimp(
         .eq('id', locationUuid).is('mailchimp_first_sync_at', null).select('id')
       if (set?.error) return { ran: true, first, complete: false, stopReason: `record_not_saved: ${clean(set.error.message)}`, ...emptyReport(), skipped, heldBack, tagsHeld }
     }
-    return { ran: true, first, complete: true, ...emptyReport(), skipped, heldBack, tagsHeld }
+    return queuePartners({ ran: true, first, complete: true, ...emptyReport(), skipped, heldBack, tagsHeld })
   }
 
   // ── 6. Send ─────────────────────────────────────────────────
@@ -543,9 +558,11 @@ export async function syncWebsiteLeadsToMailchimp(
       report.stopReason = `record_not_saved: ${clean(set.error.message)}`
     }
   }
+  // Everything went and the set-up is finished (the date landed): partners.
+  const done = report.complete && !report.stopReason ? await queuePartners(report) : report
   // The run's summary, for Vercel's logs (no addresses, no token).
-  console.info('[mailchimp-push]', JSON.stringify({ location: loc.location_id || locationUuid, first, complete: report.complete, added: report.pushed, already: report.alreadyThere, failed: report.failed, said_no: report.saidNo, held_back: report.heldBack, remaining: report.remaining, skipped, tags_held: tagsHeld, stop: report.stopReason || null }))
-  return report
+  console.info('[mailchimp-push]', JSON.stringify({ location: loc.location_id || locationUuid, first, complete: done.complete, added: done.pushed, already: done.alreadyThere, failed: done.failed, said_no: done.saidNo, held_back: done.heldBack, remaining: done.remaining, skipped, tags_held: tagsHeld, partners_queued: done.partnersQueued ?? 0, stop: done.stopReason || null }))
+  return done
 }
 
 // ── Mailchimp writes, with retries ────────────────────────────

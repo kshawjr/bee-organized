@@ -33,10 +33,11 @@ const TOKEN = 'tok-SECRET-123'
 const noSleep = async () => {}
 
 // ── A small stand-in for Supabase ─────────────────────────────
-function fakeDb(o: { leads: any[]; location?: any; noListBroken?: boolean; lookups?: any[]; leadTags?: any[]; refusals?: any[] | 'missing'; noListFnMissing?: boolean } ) {
+function fakeDb(o: { leads: any[]; partners?: any[]; sentRows?: any[]; partnerBlocks?: Record<string, string>; location?: any; noListBroken?: boolean; lookups?: any[]; leadTags?: any[]; refusals?: any[] | 'missing'; noListFnMissing?: boolean } ) {
   const tables: Record<string, any[]> = {
     leads: o.leads, sync_log: [], lookups: o.lookups || [], lead_tags: o.leadTags || [],
-    engagements: [], touchpoints: [], service_requests: [], quotes: [], jobs: [], partners: [], marketing_unsubscribes: [],
+    engagements: [], touchpoints: [], service_requests: [], quotes: [], jobs: [], partners: o.partners || [], marketing_unsubscribes: [],
+    mailchimp_changes: [], mailchimp_sent: o.sentRows || [],
     mailchimp_refusals: o.refusals === 'missing' ? [] : (o.refusals || []),
   }
   const location = {
@@ -64,6 +65,12 @@ function fakeDb(o: { leads: any[]; location?: any; noListBroken?: boolean; looku
       in: (c: string, v: any[]) => { f.push((r) => v.includes(r[c])); return q },
       is: (c: string, v: any) => { f.push((r) => (r[c] ?? null) === v); return q },
       not: (c: string, op: string, v: any) => { if (op !== 'is') throw new Error('fake: not.' + op); f.push((r) => (r[c] ?? null) !== v); return q },
+      overlaps: (c: string, v: string[]) => { f.push((r) => (r[c] || []).some((x: string) => v.includes(x))); return q },
+      upsert: async (rows: any[], opt: any) => {
+        if (table !== 'mailchimp_changes' || opt?.onConflict !== 'kind,record_id' || opt?.ignoreDuplicates !== true) throw new Error('fake: unexpected upsert ' + table)
+        for (const row of rows) if (!tables[table].some((r) => r.kind === row.kind && r.record_id === row.record_id)) { tables[table].push(row); writes.push({ table, op: 'upsert', row }) }
+        return { error: null }
+      },
       like: (c: string, pat: string) => { const pre = pat.replace(/%$/, ''); f.push((r) => typeof r[c] === 'string' && r[c].startsWith(pre)); return q },
       limit: (n: number) => { limit = n; return q },
       maybeSingle: async () => { const r = run(); return { data: (r.data || [])[0] || null, error: r.error } },
@@ -115,6 +122,7 @@ function fakeDb(o: { leads: any[]; location?: any; noListBroken?: boolean; looku
   }
   const rpcCalls: { fn: string; args: any }[] = []
   const rpc = async (fn: string, args: any) => {
+    if (fn === 'partner_send_block_reason') { rpcCalls.push({ fn, args }); return { data: (o.partnerBlocks || {})[args.p_partner_id] ?? null, error: null } }
     if (fn !== 'marketing_unsubscribe_from_mailchimp') throw new Error('unexpected rpc ' + fn)
     if (o.noListFnMissing) return { data: null, error: { code: '42883', message: 'function does not exist' } }
     rpcCalls.push({ fn, args }); tables.marketing_unsubscribes.push({ email_normalized: String(args.p_email).trim().toLowerCase(), source: 'mailchimp' })
@@ -201,8 +209,8 @@ function reviewFrom(dbx: ReturnType<typeof fakeDb>, mc: ReturnType<typeof fakeMa
   }
 }
 
-function setup(o: { leads: any[]; members?: Member[]; flows?: Flow[] | (() => FlowsRead); suppressedAtReview?: string[]; suppressedAtSend?: string[]; choices?: StoredChoice[]; location?: any; archived?: string[]; fail?: any; noListBroken?: boolean; lookups?: any[]; leadTags?: any[]; refusals?: any[] | 'missing'; noListFnMissing?: boolean; accepts?: (email: string) => boolean; say?: (email: string) => string | null }) {
-  const dbx = fakeDb({ leads: o.leads, location: o.location, noListBroken: o.noListBroken, lookups: o.lookups, leadTags: o.leadTags, refusals: o.refusals, noListFnMissing: o.noListFnMissing })
+function setup(o: { leads: any[]; members?: Member[]; flows?: Flow[] | (() => FlowsRead); suppressedAtReview?: string[]; suppressedAtSend?: string[]; choices?: StoredChoice[]; location?: any; archived?: string[]; fail?: any; noListBroken?: boolean; lookups?: any[]; leadTags?: any[]; refusals?: any[] | 'missing'; noListFnMissing?: boolean; accepts?: (email: string) => boolean; say?: (email: string) => string | null; partners?: any[]; partnerBlocks?: Record<string, string>; sentRows?: any[] }) {
+  const dbx = fakeDb({ leads: o.leads, partners: o.partners, partnerBlocks: o.partnerBlocks, sentRows: o.sentRows, location: o.location, noListBroken: o.noListBroken, lookups: o.lookups, leadTags: o.leadTags, refusals: o.refusals, noListFnMissing: o.noListFnMissing })
   // EVERY sending test writes through the REAL database rules
   // (lib/db-rules-check.ts): a row production would refuse is refused here
   // too, and the afterEach below fails the test. A stand-in that accepts any
@@ -1108,5 +1116,98 @@ describe('the confirmation counts only the people who will be sent', () => {
     const sent = await s.run(confirmOf(r))
     expect(sent).toMatchObject({ pushed: 3, heldBack: 2 })
     expect(s.posts()[0].body.members).toHaveLength(3)
+  })
+})
+
+
+// ── The partner gap (Kevin, 2026-12-11) ───────────────────────
+// A press that runs to the end puts the location's never-sent partners on the
+// live sync's list (lib/mailchimp-partners-first.ts); the live sync sends them
+// (its own pins: lib/mailchimp-live.test.ts, "the partner gap"). Nothing about
+// the leads changes: the same posts, counts and date as without partners.
+describe('the partner gap: the Finish set-up press and the Network list', () => {
+  const partner = (id: string, email: string | null, over: Record<string, any> = {}) => ({ id, location_id: LOC, email, deleted_at: null, ...over })
+  const PARTNERS = () => [partner('p1', 'p1@net.com'), partner('p2', 'P2@Net.com '), partner('p3', null), partner('p4', 'p4@net.com', { deleted_at: '2026-12-01T00:00:00Z' }), partner('p5', 'p5@net.com'), partner('px', 'px@net.com', { location_id: 'other-loc' })]
+  const queued = (s: any) => s.dbx.tables.mailchimp_changes.map((c: any) => `${c.kind}:${c.record_id}`).sort()
+
+  it('A first sync sends partners as well as leads: the confirmed, finished press queues every never-sent partner with an email, once', async () => {
+    const s = setup({ leads: THREE(), partners: PARTNERS(), partnerBlocks: { p5: 'unsubscribed' } })
+    const ask = await s.run()
+    expect(queued(s)).toEqual([])                                   // asking queues nobody
+    const r = await s.run(confirmOf(ask))
+    expect(r).toMatchObject({ ran: true, complete: true, pushed: 3, first: true, partnersQueued: 2 })
+    expect(queued(s)).toEqual(['partner:p1', 'partner:p2'])
+    // Pressed again (Sync now): nobody queued twice.
+    const again = await s.run()
+    expect(again.partnersQueued).toBe(2)                            // still not sent (the live sync has not run)
+    expect(queued(s)).toEqual(['partner:p1', 'partner:p2'])
+  })
+
+  it('Nothing already proven for leads changes: the same Mailchimp requests, counts and date, partners or not', async () => {
+    const at = { now: () => Date.parse('2026-12-11T10:43:49.000Z') }
+    const a = setup({ leads: THREE() })
+    const ra = await a.run(confirmOf(await a.run(undefined, at)), at)
+    const b = setup({ leads: THREE(), partners: PARTNERS() })
+    const rb = await b.run(confirmOf(await b.run(undefined, at)), at)
+    const strip = (r: any) => { const { partnersQueued, partnersHeld, ...rest } = r; return rest }
+    expect(strip(rb)).toEqual(strip(ra))
+    expect(b.mc.reqs).toEqual(a.mc.reqs)                            // not one more Mailchimp call
+    expect(b.dbx.writes.filter((w) => w.table !== 'mailchimp_changes')).toEqual(a.dbx.writes)
+  })
+
+  it('a press that stops partway queues nobody: partners wait for the press that finishes', async () => {
+    const many = Array.from({ length: 1200 }, (_, i) => lead('p' + i, `p${String(i).padStart(4, '0')}@x.com`))
+    let batches = 0
+    const s = setup({ leads: many, partners: PARTNERS(), fail: (url: string, method: string) => (method === 'POST' && url.endsWith(`/lists/${LIST}`) && ++batches >= 2 ? 429 : null) })
+    const r = await s.run(confirmOf(await s.run()))
+    expect(r.complete).toBe(false)
+    expect(r.partnersQueued).toBeUndefined()
+    expect(queued(s)).toEqual([])
+  })
+
+  it('a refused press (a live welcome journey) queues nobody', async () => {
+    const s = setup({ leads: THREE(), partners: PARTNERS(), location: SYNCED, flows: [flow({ status: 'sending', live: true })] })
+    const r = await s.run()
+    expect(r.reason).toBe('signup_flows_live')
+    expect(queued(s)).toEqual([])
+  })
+
+  it('A partner is never sent before the old-unsubscribe read has finished: a later press with the read not done queues nobody', async () => {
+    const s = setup({ leads: THREE(), partners: PARTNERS(), location: SYNCED })
+    const r = await s.run(undefined, { historyStateImpl: async () => 'not_done' })
+    expect(r).toMatchObject({ ran: true, complete: true, partnersQueued: 0, partnersHeld: 'said_no_read_pending' })
+    expect(queued(s)).toEqual([])
+  })
+
+  it('A partner is checked with partner_send_block_reason before being queued (the database function, never a store)', async () => {
+    const s = setup({ leads: [], partners: PARTNERS(), location: SYNCED, partnerBlocks: { p1: 'no_emails' } })
+    const r = await s.run()
+    expect(r.partnersQueued).toBe(2)
+    expect(queued(s)).toEqual(['partner:p2', 'partner:p5'])
+    expect(s.dbx.rpcCalls.filter((c: any) => c.fn === 'partner_send_block_reason').map((c: any) => c.args.p_partner_id).sort()).toEqual(['p1', 'p2', 'p5'])
+  })
+
+  it('already sent once (the live sync keeps them current): not queued again', async () => {
+    const s = setup({ leads: [], partners: PARTNERS(), location: SYNCED, sentRows: [{ location_id: LOC, list_id: LIST, email_key: 'p1@net.com', records: ['partner:p1'], status: 'subscribed', tags: [] }] })
+    const r = await s.run()
+    expect(queued(s)).toEqual(['partner:p2', 'partner:p5'])
+    expect(r.partnersQueued).toBe(2)
+  })
+
+  it('the queue failing never changes the lead result', async () => {
+    const s = setup({ leads: THREE(), partners: PARTNERS(), location: SYNCED })
+    const r = await s.run(undefined, { partnerBlockImpl: async () => { throw new Error('boom') } })
+    expect(r).toMatchObject({ ran: true, complete: true, pushed: 3, partnersQueued: 0, partnersHeld: 'unreadable' })
+  })
+
+  it('what the owner sees: one quiet line under the result, on both screens', async () => {
+    const { finishLines } = await import('./mailchimp-guided')
+    const lines = finishLines(null, { ran: true, complete: true, pushed: 3, already: 0, failed: 0, remaining: 0, partners_queued: 10 }, 'Friends')
+    expect(lines.allWell).toBe(true)
+    expect(lines.outgoing.map((l) => l.text)).toContain('10 contacts from your Network list reach Friends within 15 minutes, tagged “Bee Hub: Network”. No email is sent from Bee Hub.')
+    const zero = finishLines(null, { ran: true, complete: true, pushed: 0, already: 0, failed: 0, remaining: 0, partners_queued: 1 }, 'Friends')
+    expect(zero.outgoing.map((l) => l.text)).toContain('1 contact from your Network list reaches Friends within 15 minutes, tagged “Bee Hub: Network”. No email is sent from Bee Hub.')
+    expect(syncResultWords({ ran: true, complete: true, pushed: 0, partners_queued: 18 }, 'Friends')).toBe('Nothing new to add — everyone ticked is already in Friends. 18 contacts from your Network list reach Friends within 15 minutes, tagged “Bee Hub: Network”. No email is sent from Bee Hub.')
+    expect(syncResultWords({ ran: true, complete: true, pushed: 0 }, 'Friends')).toBe('Nothing new to add — everyone ticked is already in Friends.')
   })
 })
