@@ -40,9 +40,10 @@ import { ZIP_FALLBACK_SLUG, locationTakesZipLeads } from '@/lib/zip-routing'
 import { nearestLocationsForZip, type ProximityResult } from '@/lib/zip-proximity'
 import { isClosedLocation, reviewIsOpen, type CloseRecord } from '@/lib/location-close'
 
-// Kevin's numbers (12 Dec 2026). Change them here, nowhere else.
-export const AUTO_ROUTE_MAX_MILES = 25
-export const AUTO_ROUTE_TIE_MILES = 1
+// Kevin's numbers live in lib/zip-auto-route-limits (no imports, so the card
+// builder can read them); re-exported here for every other caller.
+import { AUTO_ROUTE_MAX_MILES, AUTO_ROUTE_TIE_MILES } from '@/lib/zip-auto-route-limits'
+export { AUTO_ROUTE_MAX_MILES, AUTO_ROUTE_TIE_MILES }
 // Enough nearest locations that skipping paused / under-review ones still
 // leaves the real first and second.
 export const AUTO_ROUTE_READ_LIMIT = 60

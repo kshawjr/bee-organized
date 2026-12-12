@@ -35,6 +35,7 @@
 import type { SlackLead } from '@/lib/slack-bot'
 import type { RouteSuggestion } from '@/lib/route-suggestion'
 import type { AutoRouteDecision } from '@/lib/zip-auto-route'
+import { AUTO_ROUTE_MAX_MILES } from '@/lib/zip-auto-route-limits'
 
 export const ROUTE_ACCEPT_PREFIX = 'route_accept_'
 export const ROUTE_LEAVE = 'route_leave'
@@ -95,8 +96,9 @@ export function autoRoutedLine(d: Extract<AutoRouteDecision, { routed: true }>):
 }
 
 // Why a lead the auto-route looked at is sitting in Other. null = the card
-// says enough already: too far keeps the card exactly as it was (Kevin), and
-// "no hive could be measured" is already the card's own headline.
+// says enough already: "no hive could be measured" is its own headline.
+// Too far says why too (Kevin, 12 Dec 2026): between 25 and 75 miles the card
+// otherwise gave no reason, and Leslie had to work it out from the buttons.
 export function autoRouteHoldLine(d: AutoRouteDecision | null | undefined): string | null {
   if (!d || d.routed) return null
   switch (d.hold) {
@@ -109,6 +111,9 @@ export function autoRouteHoldLine(d: AutoRouteDecision | null | undefined): stri
     case 'lookup_failed':
       return "_Not auto-routed: Bee Hub couldn't read the zip map just now._"
     case 'too_far':
+      return d.nearest
+        ? `_Not auto-routed: the nearest hive is ${d.nearest.shownMiles} mi away, over the ${AUTO_ROUTE_MAX_MILES} mile limit._`
+        : null
     case 'none_measurable':
       return null
   }
@@ -151,8 +156,12 @@ export function buildRouteSuggestionSlackMessage(args: {
     // The same fact twice reads like a fault: the hold line replaces it.
     lines[0] = holdLine
   } else if (holdLine) {
-    // A held near-tie names the two; the card's generic "pick one" goes.
-    if (hold?.hold === 'near_tie' && suggestion?.noHighlightReason === 'near_tie') lines[0] = lines[0].split('\n')[0]
+    // A held near-tie names the two, and a held too-far gives the miles: the
+    // card's own generic italic line under the headline goes, so it isn't said twice.
+    if (
+      (hold?.hold === 'near_tie' && suggestion?.noHighlightReason === 'near_tie') ||
+      (hold?.hold === 'too_far' && suggestion?.noHighlightReason === 'too_far')
+    ) lines[0] = lines[0].split('\n')[0]
     lines.push(holdLine)
   }
   if (suggestion?.stateWarning) {

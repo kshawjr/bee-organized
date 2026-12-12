@@ -10,7 +10,7 @@
 //   • a closed location is never picked; paused and loc_other neither
 //   • a zip with no map point → stays in Other (no_map_point)
 //   • any failed read → stays in Other (lookup_failed), never throws
-//   • the Slack lines: routed, near-tie, no map point; too-far card unchanged
+//   • the Slack lines: routed, near-tie, no map point, too far
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const db = vi.hoisted(() => ({
@@ -226,12 +226,28 @@ describe('the Slack words', () => {
     expect(suggestText(msg)).toBe('_Stayed in Other — we have no map point for zip 63205, so no distance could be measured._')
   })
 
-  it('too-far card is exactly the card it was', () => {
+  const opt = (name: string, miles: number, highlighted = false) =>
+    ({ slug: `loc_${name}`, name, lifecycle_status: 'active', miles, label: `${name} · ${miles} mi`, highlighted })
+
+  it('too far, 25–75 mi: the card says why — before, it gave no reason at all', () => {
+    const hold = decideAutoRoute('11747', ok(loc('loc_northjersey', 'North Jersey', 42.3)), none)
+    const msg = buildRouteSuggestionSlackMessage({ lead, leadUrl: null, autoRouteHold: hold, suggestion: suggestion({ zip: '11747', highlight: 'loc_North Jersey', options: [opt('North Jersey', 42, true)] }) })
+    expect(suggestText(msg)).toBe('📍 Closest hives to *11747*:\n_Not auto-routed: the nearest hive is 42 mi away, over the 25 mile limit._')
+  })
+
+  it('too far, past 75 mi: the reason replaces the card\'s own "nearest is N mi" line, not said twice', () => {
     const hold = decideAutoRoute('89509', ok(loc('loc_sanfrancisco', 'San Francisco', 157.2)), none)
-    const s = suggestion({ noHighlightReason: 'too_far', options: [{ slug: 'loc_sanfrancisco', name: 'San Francisco', lifecycle_status: 'active', miles: 157, label: 'San Francisco · 157 mi', highlighted: false }] })
-    expect(autoRouteHoldLine(hold)).toBeNull()
-    expect(buildRouteSuggestionSlackMessage({ lead, leadUrl: null, autoRouteHold: hold, suggestion: s }))
-      .toEqual(buildRouteSuggestionSlackMessage({ lead, leadUrl: null, suggestion: s }))
+    const msg = buildRouteSuggestionSlackMessage({ lead, leadUrl: null, autoRouteHold: hold, suggestion: suggestion({ zip: '89509', noHighlightReason: 'too_far', showNotInServiceArea: true, options: [opt('San Francisco', 157)] }) })
+    expect(suggestText(msg)).toBe('📍 Closest hives to *89509*:\n_Not auto-routed: the nearest hive is 157 mi away, over the 25 mile limit._')
+    // the buttons are untouched: Not in our service area is still there
+    const ids = msg.attachments[0].blocks.find((b: any) => b.type === 'actions').elements.map((e: any) => e.action_id)
+    expect(ids).toContain('route_no_coverage')
+  })
+
+  it('a card with no auto-route decision is unchanged (leads that never asked it)', () => {
+    const s = suggestion({ noHighlightReason: 'too_far', options: [opt('San Francisco', 157)] })
+    expect(suggestText(buildRouteSuggestionSlackMessage({ lead, leadUrl: null, suggestion: s })))
+      .toBe('📍 Closest hives to *78745*:\n_The nearest hive is 157 mi away._')
   })
 
   it('a failed read says so on the card', () => {
