@@ -263,14 +263,9 @@ export function unreadableRules(): string[] {
 // adds it, and that the line goes once the column is in the snapshot.
 // (mailchimp_progress_dates.sql was run by Kevin 2026-11-26 10:37; its two
 // columns are in the real schema now.)
+// (mailchimp_said_no_read.sql and network_unlocked_at.sql were run by Kevin
+// 2026-12-11; their three locations columns are in the real schema now.)
 export const PENDING_COLUMNS: Record<string, string> = {
-  // The full read's "done" stamp (lib/mailchimp-said-no.ts readSaidNoHistory).
-  // Error-tolerant: a failed stamp is reported as not done, and the first sync stays held.
-  'locations.mailchimp_said_no_read_at': 'migrations/mailchimp_said_no_read.sql',
-  'locations.mailchimp_said_no_read_list': 'migrations/mailchimp_said_no_read.sql',
-  // Network & Nurture unlock (lib/network/access.ts). Error-tolerant: the
-  // stamp only logs a failure, and the gate falls back to the first-sync date.
-  'locations.network_unlocked_at': 'migrations/network_unlocked_at.sql',
 }
 
 // ── Tables a migration creates that the real database does not have YET ──
@@ -281,41 +276,11 @@ export const PENDING_COLUMNS: Record<string, string> = {
 // the entry (that test fails until you do).
 // (mailchimp_refusals.sql was run by Kevin 2026-11-26 12:33; its real rules
 // are in lib/db-rules.snapshot.json now and matched this copy word for word.)
+// (mailchimp_live_sync.sql — mailchimp_changes, mailchimp_sent — and
+// mailchimp_import_choices.sql are run; their real rules are in
+// lib/db-rules.snapshot.json now and matched the copies kept here word for
+// word, read 2026-12-12.)
 export const PENDING_TABLES: Record<string, { migration: string; columns: string[]; required: string[]; checks: Rule[] }> = {
-  // 2026-11-29: the one live Mailchimp sync (lib/mailchimp-live.ts). Rules read
-  // back from a scratch run of the migration. Remove once it is run and the
-  // snapshots are refreshed.
-  mailchimp_changes: {
-    migration: 'migrations/mailchimp_live_sync.sql',
-    columns: ['kind', 'record_id', 'changed_at', 'next_try_at', 'held_since', 'held_reason', 'tries'],
-    required: ['kind', 'record_id'],
-    checks: [
-      { name: 'mailchimp_changes_kind_check', def: "CHECK ((kind = ANY (ARRAY['lead'::text, 'partner'::text])))" },
-    ],
-  },
-  mailchimp_sent: {
-    migration: 'migrations/mailchimp_live_sync.sql',
-    columns: ['location_id', 'list_id', 'email_key', 'records', 'fname', 'lname', 'status', 'tags', 'sent_at'],
-    required: ['location_id', 'list_id', 'email_key', 'status'],
-    checks: [
-      { name: 'mailchimp_sent_status_check', def: "CHECK ((status = ANY (ARRAY['subscribed'::text, 'unsubscribed'::text, 'archived'::text, 'absent'::text])))" },
-    ],
-  },
-  // 2026-11-26, FL-75 slice 7: the owner's ticks on "Who comes in from
-  // Mailchimp". Rules copied from the migration as Postgres prints them
-  // (read back from a scratch run). Remove once it is run and snapshots refreshed.
-  mailchimp_import_choices: {
-    migration: 'migrations/mailchimp_import_choices.sql',
-    columns: ['id', 'location_id', 'scope', 'key', 'choice', 'chosen_by', 'chosen_at'],
-    required: ['location_id', 'scope', 'key', 'choice'],
-    checks: [
-      { name: 'mailchimp_import_choices_choice_check', def: "CHECK ((choice = ANY (ARRAY['in'::text, 'out'::text])))" },
-      { name: 'mailchimp_import_choices_group_key', def: "CHECK (((scope <> 'group'::text) OR (key = 'new'::text)))" },
-      { name: 'mailchimp_import_choices_key_check', def: 'CHECK (((length(key) >= 1) AND (length(key) <= 400)))' },
-      { name: 'mailchimp_import_choices_person_key', def: "CHECK (((scope <> 'person'::text) OR (key = lower(btrim(key)))))" },
-      { name: 'mailchimp_import_choices_scope_check', def: "CHECK ((scope = ANY (ARRAY['group'::text, 'person'::text])))" },
-    ],
-  },
 }
 
 const columnsOf = (table: string): Set<string> | undefined =>

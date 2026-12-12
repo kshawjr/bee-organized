@@ -1,6 +1,6 @@
 {
  "_read_me": [
-  "The REAL production rules (CHECK constraints, and NOT NULL columns with no default) for every table the Mailchimp code writes. Read 2026-11-26 (mailchimp_refusals after Kevin ran it at 12:33) from Supabase project pcuycyelxxkxahlxdewl, read only. Used by lib/db-rules-check.ts and lib/beta-mailchimp-writes-real-rules.test.ts; lead_tags and lead_notes read 2026-11-27 (no CHECK rules; lead_notes.kind is the enum note_kind: buzz, job, close, system).",
+  "The REAL production rules (CHECK constraints, and NOT NULL columns with no default) for every table the Mailchimp code writes. Read 2026-11-26 (mailchimp_refusals after Kevin ran it at 12:33) from Supabase project pcuycyelxxkxahlxdewl, read only. Used by lib/db-rules-check.ts and lib/beta-mailchimp-writes-real-rules.test.ts; lead_tags and lead_notes read 2026-11-27 (no CHECK rules; lead_notes.kind is the enum note_kind: buzz, job, close, system). Refreshed 2026-12-12, read only: mailchimp_changes, mailchimp_sent and mailchimp_import_choices added (their migrations are run), and leads_mailchimp_choice_how_value now allows 'icon' (mailchimp_choice_how_icon.sql is run).",
   "A COPY GOES STALE. After any migration that changes a check or a NOT NULL on these tables, regenerate (read only) and commit. Checks: select c.relname, con.conname, pg_get_constraintdef(con.oid) from pg_constraint con join pg_class c on c.oid = con.conrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and con.contype = 'c' and c.relname in (<tables>) order by 1, 2;  Required: select table_name, column_name from information_schema.columns where table_schema = 'public' and table_name in (<tables>) and is_nullable = 'NO' and column_default is null order by table_name, ordinal_position;"
  ],
  "checks": {
@@ -19,7 +19,7 @@
    },
    {
     "name": "leads_mailchimp_choice_how_value",
-    "def": "CHECK (((mailchimp_choice_how IS NULL) OR (mailchimp_choice_how = ANY (ARRAY['send_to_jobber'::text, 'closed_lost'::text, 'auto_close'::text, 'nurturing_add'::text]))))"
+    "def": "CHECK (((mailchimp_choice_how IS NULL) OR (mailchimp_choice_how = ANY (ARRAY['send_to_jobber'::text, 'closed_lost'::text, 'auto_close'::text, 'nurturing_add'::text, 'icon'::text]))))"
    },
    {
     "name": "leads_mailchimp_choice_value",
@@ -149,7 +149,41 @@
    }
   ],
   "lead_tags": [],
-  "lead_notes": []
+  "lead_notes": [],
+  "mailchimp_changes": [
+   {
+    "name": "mailchimp_changes_kind_check",
+    "def": "CHECK ((kind = ANY (ARRAY['lead'::text, 'partner'::text])))"
+   }
+  ],
+  "mailchimp_sent": [
+   {
+    "name": "mailchimp_sent_status_check",
+    "def": "CHECK ((status = ANY (ARRAY['subscribed'::text, 'unsubscribed'::text, 'archived'::text, 'absent'::text])))"
+   }
+  ],
+  "mailchimp_import_choices": [
+   {
+    "name": "mailchimp_import_choices_choice_check",
+    "def": "CHECK ((choice = ANY (ARRAY['in'::text, 'out'::text])))"
+   },
+   {
+    "name": "mailchimp_import_choices_group_key",
+    "def": "CHECK (((scope <> 'group'::text) OR (key = 'new'::text)))"
+   },
+   {
+    "name": "mailchimp_import_choices_key_check",
+    "def": "CHECK (((length(key) >= 1) AND (length(key) <= 400)))"
+   },
+   {
+    "name": "mailchimp_import_choices_person_key",
+    "def": "CHECK (((scope <> 'person'::text) OR (key = lower(btrim(key)))))"
+   },
+   {
+    "name": "mailchimp_import_choices_scope_check",
+    "def": "CHECK ((scope = ANY (ARRAY['group'::text, 'person'::text])))"
+   }
+  ]
  },
  "required": {
   "leads": [
@@ -192,6 +226,22 @@
    "location_uuid",
    "kind",
    "text"
+  ],
+  "mailchimp_changes": [
+   "kind",
+   "record_id"
+  ],
+  "mailchimp_sent": [
+   "location_id",
+   "list_id",
+   "email_key",
+   "status"
+  ],
+  "mailchimp_import_choices": [
+   "location_id",
+   "scope",
+   "key",
+   "choice"
   ]
  }
 }

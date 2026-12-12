@@ -42,19 +42,12 @@ const filters = findFilters(files).filter(f => schema.has(f.table))
 const PENDING: Record<string, string> = {
   'lib/email-signature-resolve.ts hub_users.signature_linkedin_url':
     'migrations/signature_linkedin.sql not run; loadPersonLinkedin reads it alone and answers { value: null, ready: false } on the error',
-  'lib/mailchimp-said-no.ts locations.mailchimp_said_no_read_at':
-    'migrations/mailchimp_said_no_read.sql not run; saidNoHistoryState reads it alone and answers "unreadable" on the error, which holds every first sync (fail closed)',
-  'lib/mailchimp-said-no.ts locations.mailchimp_said_no_read_list':
-    'migrations/mailchimp_said_no_read.sql not run; same read as mailchimp_said_no_read_at',
-  'lib/network/access.ts locations.network_unlocked_at':
-    'migrations/network_unlocked_at.sql not run; callerMaySeeNewNetwork and loadNetworkUnlockById read it, and on the error read mailchimp_first_sync_at alone (no date at all reads as locked)',
 }
 
 // Filters on a column a migration has not added yet, on the same terms.
-// (mailchimp_progress_dates.sql was run 2026-11-26; its lines are gone.)
+// (mailchimp_progress_dates.sql was run 2026-11-26, network_unlocked_at.sql
+// 2026-12-11; their lines are gone.)
 const PENDING_FILTERS: Record<string, string> = {
-  'lib/mailchimp-sync.ts locations.network_unlocked_at (.is)':
-    'migrations/network_unlocked_at.sql not run; stampNetworkUnlocked only logs the error, and a first sync never fails for it',
 }
 
 // ── Known faults, found by this test the day it was written ──────────────

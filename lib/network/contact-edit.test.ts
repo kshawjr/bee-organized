@@ -27,12 +27,15 @@ describe('what a save may write', () => {
   it('can never reach any other column the table has', () => {
     const snapshot = readFileSync(join(process.cwd(), 'lib/db-columns.snapshot.txt'), 'utf8')
     const all = snapshot.split('\n').find((l) => l.startsWith('partners:'))!.slice('partners:'.length).split(',')
-    expect(all).toHaveLength(38)
+    // 41 since 2026-12-12: the partner unsubscribe migration added unsubscribed_at,
+    // unsubscribe_source and unsubscribed_by; a save can never reach them either.
+    expect(all).toHaveLength(41)
     const never = all.filter((c) => !WRITABLE_COLUMNS.includes(c))
     expect(never.slice().sort()).toEqual([
       'activity', 'addresses', 'card_image', 'company_id', 'created_at', 'created_by', 'customer_lead_id', 'deleted_at', 'id',
       'is_customer', 'last_contact', 'last_contacted_at', 'location_id', 'met_date', 'network_types', 'next_steps', 'notes',
       'referrals', 'relationship', 'specialties', 'stage', 'tags', 'tier', 'type',
+      'unsubscribe_source', 'unsubscribed_at', 'unsubscribed_by',
     ])
   })
   it.each([

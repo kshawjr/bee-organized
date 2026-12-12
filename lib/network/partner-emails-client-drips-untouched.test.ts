@@ -69,7 +69,7 @@ const READERS_ON_MAIN: [string, string][] = [
   // locations' two new date columns (mailchimp_progress_dates.sql, run that day); the
   // client drip table's own line is unchanged (pinned by the test further down).
   // …and mailchimp_refusals (run 2026-11-26 12:33).
-  ['lib/db-columns.snapshot.txt', '9980c0bd4fe39d1c'], // 2026-11-28: was 96f43ddee9c1be49; the leads line gains the 8 choice columns Kevin's migration added that morning; the drip line is unchanged (next test)
+  ['lib/db-columns.snapshot.txt', '8d1d142e54f72542'], // 2026-12-12: was 9980c0bd4fe39d1c; snapshot refreshed from production (three locations columns, three partners unsubscribe columns, six tables); the drip line is unchanged (next test). Before that, 2026-11-28: was 96f43ddee9c1be49; the leads line gains the 8 choice columns Kevin's migration added that morning; the drip line is unchanged (next test)
   ['lib/drip-enrol-outcome.test.ts', '4a3454b8fc9e9c81'],
   ['lib/drip-followups.test.ts', '437d84a4ee31572c'], // was f3e4c818a89d1238 until FL-75 slice 2 (2026-11-23): one line — the fake database answers the shared no-marketing list question "clear" (rpc returns false), so these sends run exactly as before; nothing else in the file changed.
   ['lib/drip-followups.ts', '09b0d1b509bc7dcf'],

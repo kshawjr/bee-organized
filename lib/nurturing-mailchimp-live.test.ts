@@ -208,8 +208,10 @@ describe('the grey icon: Mailchimp only, archive and put back', () => {
 })
 
 describe('the real database rules', () => {
-  it('a grey from the close screen or the Add passes the real rules; from the person\'s own icon it needs mailchimp_choice_how_icon.sql (not run)', async () => {
-    for (const [how, ok] of [['closed_lost', true], ['nurturing_add', true], ['icon', false]] as const) {
+  // mailchimp_choice_how_icon.sql is run (rules read back 2026-12-12), so a grey
+  // from the person's own icon now saves too.
+  it('a grey from the close screen, the Add or the person\'s own icon passes the real rules', async () => {
+    for (const [how, ok] of [['closed_lost', true], ['nurturing_add', true], ['icon', true]] as const) {
       world([person('A')], { mailchimp_sync_live: false })
       let refused: any[] = []
       h.wrap = (db) => { const w = enforceRealRules(db); refused = w.refused; return w }
