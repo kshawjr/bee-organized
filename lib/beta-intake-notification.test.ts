@@ -91,6 +91,15 @@ vi.mock('@/lib/engagements', () => ({
   foundManualEngagement: vi.fn(async () => ({ engagement: { id: 'eng-resub' }, created: true })),
 }))
 
+// FL-368: these tests pin intake as it was for an unclaimed zip (it lands in
+// Other). The auto-route reads its own tables, which this queue-based fake
+// can't serve in order, so it is held here; beta-intake-auto-route.test.ts
+// pins the auto-route through the real handler.
+vi.mock('@/lib/zip-auto-route', async (importOriginal) => ({
+  ...(await importOriginal<any>()),
+  autoRouteUnclaimedZip: vi.fn(async (zip: string) => ({ routed: false, zip, hold: 'too_far', nearest: null, second: null })),
+}))
+
 import { POST } from '@/app/api/leads/intake/route'
 
 const LOC = {

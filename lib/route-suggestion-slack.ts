@@ -34,6 +34,7 @@
 
 import type { SlackLead } from '@/lib/slack-bot'
 import type { RouteSuggestion } from '@/lib/route-suggestion'
+import type { AutoRouteDecision } from '@/lib/zip-auto-route'
 
 export const ROUTE_ACCEPT_PREFIX = 'route_accept_'
 export const ROUTE_LEAVE = 'route_leave'
@@ -83,6 +84,36 @@ export function suggestionHeadline(s: RouteSuggestion | null, rawZip: string | n
   }
 }
 
+// ── FL-368: the auto-route's words ────────────────────────────
+// Whole miles, like the buttons; under one mile reads as words.
+const autoMiles = (m: number): string => (m < 1 ? 'less than a mile' : `${m} mi`)
+const tenth = (m: number): string => `${(Math.round(m * 10) / 10).toFixed(1)} mi`
+
+// Kevin's line (12 Dec 2026), for Other's channel when intake routed the lead.
+export function autoRoutedLine(d: Extract<AutoRouteDecision, { routed: true }>): string {
+  return `🧭 Auto-routed to *${esc(d.to.name)}*, the nearest hive, ${autoMiles(d.to.shownMiles)} away. Nobody claims ${esc(d.zip)}.`
+}
+
+// Why a lead the auto-route looked at is sitting in Other. null = the card
+// says enough already: too far keeps the card exactly as it was (Kevin), and
+// "no hive could be measured" is already the card's own headline.
+export function autoRouteHoldLine(d: AutoRouteDecision | null | undefined): string | null {
+  if (!d || d.routed) return null
+  switch (d.hold) {
+    case 'near_tie':
+      return d.nearest && d.second
+        ? `⚖️ Not auto-routed: *${esc(d.nearest.name)}* (${tenth(d.nearest.miles)}) and *${esc(d.second.name)}* (${tenth(d.second.miles)}) are within a mile of each other. Your call.`
+        : null
+    case 'no_map_point':
+      return `_Stayed in Other — we have no map point for zip ${esc(d.zip)}, so no distance could be measured._`
+    case 'lookup_failed':
+      return "_Not auto-routed: Bee Hub couldn't read the zip map just now._"
+    case 'too_far':
+    case 'none_measurable':
+      return null
+  }
+}
+
 // Neutral grey — the franchise card's colour for "no project type".
 export const OTHER_CARD_COLOR = '#6b7280'
 
@@ -101,6 +132,8 @@ export function buildRouteSuggestionSlackMessage(args: {
   lead: SlackLead
   suggestion: RouteSuggestion | null
   leadUrl: string | null
+  // FL-368: intake's auto-route held this lead here — say why.
+  autoRouteHold?: AutoRouteDecision | null
 }): { text: string; attachments: any[] } {
   const { lead, suggestion, leadUrl } = args
 
@@ -112,6 +145,16 @@ export function buildRouteSuggestionSlackMessage(args: {
   }
 
   const lines = [suggestionHeadline(suggestion, lead.zip ?? null)]
+  const hold = args.autoRouteHold && !args.autoRouteHold.routed ? args.autoRouteHold : null
+  const holdLine = autoRouteHoldLine(hold)
+  if (holdLine && hold?.hold === 'no_map_point' && suggestion?.kind === 'unknown_zip') {
+    // The same fact twice reads like a fault: the hold line replaces it.
+    lines[0] = holdLine
+  } else if (holdLine) {
+    // A held near-tie names the two; the card's generic "pick one" goes.
+    if (hold?.hold === 'near_tie' && suggestion?.noHighlightReason === 'near_tie') lines[0] = lines[0].split('\n')[0]
+    lines.push(holdLine)
+  }
   if (suggestion?.stateWarning) {
     lines.push(
       `⚠️ The lead says *${esc(suggestion.stateWarning.leadState)}*, but zip ${esc(suggestion.stateWarning.zip)} is somewhere else. ` +
@@ -184,4 +227,30 @@ export function buildResolvedRouteMessage(original: { attachments?: any[]; text?
   kept.splice(at, 0, done)
   const text = original?.text || '📍 Lead in Other'
   return { text, attachments: [{ ...att, blocks: kept }] }
+}
+
+// FL-368: the card in Other's channel for a lead intake auto-routed. The lead
+// isn't in Other, so no Move buttons — just Open in Bee Hub.
+export function buildAutoRoutedSlackMessage(args: {
+  lead: SlackLead
+  decision: Extract<AutoRouteDecision, { routed: true }>
+  leadUrl: string | null
+}): { text: string; attachments: any[] } {
+  const { lead, decision, leadUrl } = args
+  const name = (lead.name || '').trim() || '—'
+  const place = placeLine(lead)
+  const blocks: any[] = [
+    { type: 'section', text: { type: 'mrkdwn', text: `*${esc(name)}*\n${place ? esc(place) : '_No location given_'}` } },
+    { type: 'section', block_id: SUGGEST_BLOCK_ID, text: { type: 'mrkdwn', text: autoRoutedLine(decision) } },
+  ]
+  if (leadUrl) {
+    blocks.push({
+      type: 'actions',
+      block_id: ACTIONS_BLOCK_ID,
+      elements: [{ type: 'button', text: { type: 'plain_text', text: 'Open in Bee Hub', emoji: true }, url: leadUrl }],
+    })
+  }
+  blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: 'Other · via Bee Hub' }] }, { type: 'divider' })
+  const text = `🧭 New lead auto-routed to ${decision.to.name}`
+  return { text, attachments: [{ color: OTHER_CARD_COLOR, fallback: text, blocks }] }
 }

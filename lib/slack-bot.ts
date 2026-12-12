@@ -22,6 +22,7 @@
 // (intake) can swallow it and keep the email + lead row untouched.
 // ─────────────────────────────────────────────────────────────
 
+import type { AutoRouteDecision } from '@/lib/zip-auto-route'
 import { supabaseService } from './supabase-service'
 import { resolveNotificationsLive } from './notifications-live'
 import { disconnectSlackFromLocation } from './slack-disconnect'
@@ -459,6 +460,9 @@ export async function notifyNewLeadSlack(args: {
   resubmission?: boolean
   // A corporate transfer (the transfer route). Forwarded to the card builder.
   transfer?: SlackTransfer | null
+  // FL-368: intake's auto-route held this lead in Other. The Other card says
+  // why (near-tie, no map point…). Ignored on a franchise card.
+  autoRouteHold?: AutoRouteDecision | null
 }): Promise<SlackPostResult> {
   const { locationId, lead, baseUrl } = args
 
@@ -496,7 +500,7 @@ export async function notifyNewLeadSlack(args: {
     } catch (err: any) {
       console.error('[slack-bot] route suggestion failed for lead', lead.id, '—', err?.message || err)
     }
-    const posted = await postToSlack(locationId, buildRouteSuggestionSlackMessage({ lead, suggestion, leadUrl }))
+    const posted = await postToSlack(locationId, buildRouteSuggestionSlackMessage({ lead, suggestion, leadUrl, autoRouteHold: args.autoRouteHold ?? null }))
     // Remember which message is this lead's card, so it can be edited when
     // the lead leaves Other by any route (lib/other-card-sync.ts). Fail-soft.
     if (posted.ok && posted.ts && posted.channel) {
@@ -514,6 +518,33 @@ export async function notifyNewLeadSlack(args: {
     transfer: args.transfer ?? null,
   })
   return postToSlack(locationId, message)
+}
+
+// ── FL-368: an auto-routed lead, told to Other's channel ──────
+// Intake landed the lead at its nearest hive; that hive's own card is the
+// ordinary one (notifyNewLeadSlack). This is the line for Leslie's channel,
+// where the lead's card would otherwise have been: where it went, how far,
+// that it was the nearest. Same gate as every new-lead post — Other's
+// notifications_live. Not recorded as an Other card: the lead isn't in Other,
+// so nothing should ever edit it as one. Non-throwing.
+export async function notifyAutoRoutedSlack(args: {
+  otherLocationId: string
+  lead: SlackLead
+  decision: Extract<AutoRouteDecision, { routed: true }>
+  baseUrl?: string | null
+}): Promise<SlackPostResult> {
+  const { otherLocationId, lead, decision, baseUrl } = args
+  const gate = await resolveNotificationsLive(otherLocationId)
+  if (!gate.live) {
+    return {
+      ok: false,
+      skipped: 'notifications_off',
+      mutedReason: gate.error ? `${gate.reason}: ${gate.error}` : gate.reason,
+    }
+  }
+  const leadUrl = baseUrl ? `${baseUrl.replace(/\/$/, '')}/clients/${lead.id}` : null
+  const { buildAutoRoutedSlackMessage } = await import('@/lib/route-suggestion-slack')
+  return postToSlack(otherLocationId, buildAutoRoutedSlackMessage({ lead, decision, leadUrl }))
 }
 
 // ── users.info: Slack user id → email ─────────────────────────

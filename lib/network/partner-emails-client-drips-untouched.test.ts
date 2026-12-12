@@ -56,7 +56,7 @@ const READERS_ON_MAIN: [string, string][] = [
   ['lib/beta-email-subject-hold-316.test.ts', '6e3f45758b9131a4'], // was f18a817156273404 until FL-75 slice 2 (2026-11-23): one line — the fake database answers the shared no-marketing list question "clear" (rpc returns false), so these sends run exactly as before; nothing else in the file changed.
   ['lib/beta-email-test-send.test.ts', '49cc167e9d174aca'],
   ['lib/beta-intake-dedup.test.ts', '2be27d9c8dcbf45f'],
-  ['lib/beta-intake-observability.test.ts', 'bdd7b10d6494080f'],
+  ['lib/beta-intake-observability.test.ts', '1eff007dafae5905'], // was bdd7b10d6494080f until FL-368 (2026-12-12): one vi.mock that holds the new auto-route, so these intake pins still land an unclaimed zip in Other; no drip line changed.
   ['lib/beta-lead-transfer-endpoint.test.ts', '6d69eebbe8f2e9ca'],
   ['lib/beta-location-close.test.ts', '2491f2bba01ac31d'], // was bd511e9eb740fac5 until FL-282 (2026-12-08): rewritten for the three-step close; its fake database seeds drip rows to prove Finish closing and the review move stop them.
   ['lib/beta-ops-alerts-silent-sends.test.ts', '2366a7238fd5eadf'],

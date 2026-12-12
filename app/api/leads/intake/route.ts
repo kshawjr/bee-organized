@@ -61,7 +61,7 @@ import { applyDripSideEffects } from '@/lib/drip-lifecycle'
 import { sendDripStep } from '@/lib/drip-send'
 import { notifyNewLead } from '@/lib/lead-notification-email'
 import { assignIncomingLead } from '@/lib/lead-assignment'
-import { notifyNewLeadSlack } from '@/lib/slack-bot'
+import { notifyNewLeadSlack, notifyAutoRoutedSlack, type SlackLead } from '@/lib/slack-bot'
 import { logSlackNotification } from '@/lib/notification-log'
 import {
   queryLeadMatches,
@@ -70,6 +70,7 @@ import {
 import { attachResubmission, type ResubmissionArgs } from '@/lib/enquiry-resubmission'
 import { normalizeLeadSource, DEFAULT_LEAD_SOURCE } from '@/lib/lead-source'
 import { routeByZip, zipDecides, routeLogToken, locationTakesZipLeads, type ZipRouteDecision } from '@/lib/zip-routing'
+import { autoRouteUnclaimedZip, autoRouteToken, type AutoRouteDecision } from '@/lib/zip-auto-route'
 import { isClosedLocation, OTHER_SLUG } from '@/lib/location-close'
 import { phoneForWrite } from '@/lib/phone'
 import { recordPhoneNote } from '@/lib/phone-note'
@@ -294,11 +295,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'email_or_phone_required' }, { status: 400 })
   }
 
-  const zipRoute: ZipRouteDecision | null = zipDecides(zip, sentSlug) ? await routeByZip(zip) : null
+  let zipRoute: ZipRouteDecision | null = zipDecides(zip, sentSlug) ? await routeByZip(zip) : null
+  // NOBODY CLAIMS THE ZIP (FL-368, 12 Dec 2026): land it at the plainly
+  // nearest hive instead of Other — under 25 mi, no rival within a mile, never
+  // a location under close review. lib/zip-auto-route has the rule; it never
+  // throws, and anything it can't decide stays in Other as before. From here
+  // the lead is an ordinary new lead at that location.
+  let autoRoute: AutoRouteDecision | null = null
+  if (zipRoute && zipRoute.reason === 'unmatched' && zipRoute.zip) {
+    autoRoute = await autoRouteUnclaimedZip(zipRoute.zip, state)
+    if (autoRoute.routed) {
+      zipRoute = { slug: autoRoute.to.slug, reason: 'nearest', zip: zipRoute.zip, candidates: [autoRoute.to.slug] }
+    }
+  }
   const routeSlug: string = zipRoute ? zipRoute.slug : sentSlug!
   // Rides on every row from here (success and error): what the zip chose,
   // what the website sent, and whether the zip overruled it.
-  let zipRouteLogToken = routeLogToken(zipRoute, sentSlug)
+  let zipRouteLogToken = routeLogToken(zipRoute, sentSlug) + autoRouteToken(autoRoute)
 
   // Slug lives in locations.location_id (Zoho-style ID, used as slug across repo).
   const lookupLocation = (slug: string) =>
@@ -417,7 +430,7 @@ export async function POST(req: NextRequest) {
       // location is the one told, and the row says so.
       const mergeLoc = mergeLocs.find(l => l.id === verdict.match.location_uuid) ?? (location as Loc)
       if (mergeLoc.id !== location.id) zipRouteLogToken += ` matched_loc=${mergeLoc.location_id}`
-      return await mergeResubmission({
+      const merged = await mergeResubmission({
         matched: verdict.match,
         matchedOn: verdict.matchedOn ?? 'email',
         location: mergeLoc,
@@ -441,6 +454,15 @@ export async function POST(req: NextRequest) {
         zipRoute,
         phoneNote: phoneW.note,
       })
+      // Auto-routed and already a client there: no new record, but Other's
+      // channel still hears where this enquiry went.
+      if (merged.status === 200 && autoRoute?.routed && mergeLoc.location_id === autoRoute.to.slug && otherLoc) {
+        await postAutoRoutedCard({
+          otherLoc, decision: autoRoute, req,
+          lead: { id: verdict.match.id, name: full_name.trim(), email: validEmail, phone: phone || null, project_type: project_type || null, request_details: requestDetails, preferred_contact: preferredContact, city: city || null, state: state || null, zip: zip || null },
+        })
+      }
+      return merged
     }
 
     // Strong hits in the flag-only locations ride along on any flag.
@@ -746,6 +768,8 @@ export async function POST(req: NextRequest) {
       locationId: location.id,
       locationName: location.name,
       baseUrl,
+      // Held in Other by the auto-route: the Other card says why.
+      autoRouteHold: landedInOther && autoRoute && !autoRoute.routed ? autoRoute : null,
       lead: {
         id: lead.id,
         name: full_name.trim(),
@@ -784,6 +808,18 @@ export async function POST(req: NextRequest) {
         location_slug: location.location_id,
       },
     )
+  }
+
+  // ─── Auto-routed: tell Other's channel (FL-368) ───────────────
+  // The destination's own card went out above, the ordinary way. Leslie's
+  // channel — where this lead's card would have been — gets one line saying
+  // where it went, how far, and that it was the nearest.
+  if (autoRoute?.routed && location.location_id === autoRoute.to.slug && otherLoc) {
+    const posted = await postAutoRoutedCard({
+      otherLoc, decision: autoRoute, req,
+      lead: { id: lead.id, name: full_name.trim(), email: validEmail, phone: phone || null, project_type: project_type || null, request_details: requestDetails, preferred_contact: preferredContact, city: city || null, state: state || null, zip: zip || null },
+    })
+    if (posted.error) warnings.push(`auto_route_slack_failed: ${posted.error}`)
   }
 
   // Success row. Warnings never flip status — the lead row landed and
@@ -832,6 +868,7 @@ export async function POST(req: NextRequest) {
     },
     // Zip routing — only when the form sent no location.
     ...(zipRoute ? { zip_route: zipRoute } : {}),
+    ...(autoRoute ? { auto_route: autoRoute } : {}),
     drip_enrolled: dripEnrolled,
     assigned_count: assignedCount,
     ...(assignmentBasis ? { assigned_via: assignmentBasis } : {}),
@@ -927,4 +964,31 @@ async function mergeResubmission(args: Omit<ResubmissionArgs, 'via'> & {
     ...(dripSkippedReason ? { drip_skipped_reason: dripSkippedReason } : {}),
     ...(warnings.length ? { warnings } : {}),
   })
+}
+
+// ─── Auto-routed card to Other's channel (FL-368) ───────────────
+// Non-throwing, like every Slack post here: a failure is a returned error the
+// caller warns on, never a lost lead. Logged against Other, where it posted.
+async function postAutoRoutedCard(args: {
+  otherLoc: { id: string; location_id: string }
+  decision: Extract<AutoRouteDecision, { routed: true }>
+  lead: SlackLead
+  req: NextRequest
+}): Promise<{ error?: string }> {
+  const { otherLoc, decision, lead, req } = args
+  const ctx = { lead_id: lead.id, lead_name: lead.name, location_id: otherLoc.id, location_slug: otherLoc.location_id }
+  try {
+    const baseUrl =
+      process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') ||
+      process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, '') ||
+      req.nextUrl?.origin ||
+      null
+    const res = await notifyAutoRoutedSlack({ otherLocationId: otherLoc.id, lead, decision, baseUrl })
+    await logSlackNotification(res, ctx)
+    return res.error ? { error: res.error } : {}
+  } catch (err: any) {
+    console.error('[intake] auto-routed Slack post threw', err)
+    await logSlackNotification({ ok: false, error: err?.message || String(err) }, ctx)
+    return { error: err?.message || String(err) }
+  }
 }

@@ -26,6 +26,11 @@
 //   one location, paused / any other     → loc_other  ('not_live')
 //   one location, active OR onboarding   → that location ('matched')
 //
+// 'nearest' (FL-368, 12 Dec 2026) is NOT decided here: an 'unmatched' zip is
+// handed to lib/zip-auto-route, and when one hive is plainly the nearest
+// (under 25 mi, no rival within a mile) intake lands the lead there with
+// reason 'nearest'. Every other unmatched lead still goes to loc_other.
+//
 // EVERY non-match lands at loc_other, never a guess. Picking "the nearest" or
 // "the first row" would send a lead to the wrong franchise silently — the
 // failure a wrong route costs far more than Leslie routing it by hand.
@@ -76,6 +81,7 @@ export function locationTakesZipLeads(lifecycleStatus: string | null): boolean {
 
 export type ZipRouteReason =
   | 'matched'
+  | 'nearest'
   | 'missing'
   | 'malformed'
   | 'unmatched'
@@ -187,6 +193,6 @@ export function routeLogToken(zipRoute: ZipRouteDecision | null, sentSlug: strin
 export function zipRouteToken(d: ZipRouteDecision): string {
   return (
     ` routed_by=zip zip_route=${d.reason}` +
-    (d.candidates.length && d.reason !== 'matched' ? ` zip_candidates=${d.candidates.join(',')}` : '')
+    (d.candidates.length && d.reason !== 'matched' && d.reason !== 'nearest' ? ` zip_candidates=${d.candidates.join(',')}` : '')
   )
 }
