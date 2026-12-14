@@ -343,7 +343,9 @@ describe('one step at a time', () => {
   it('bringing people in not switched on here: step 2 says so, and the rest still works', async () => {
     const a = api({ available: false })
     await mount(a)
-    expect(q('mcg-rough-in')!.textContent).toBe('Bringing people in from Mailchimp isn’t switched on for your location yet.')
+    // Kevin's words, 2026-12-14 (FL-400), exactly.
+    expect(q('mcg-rough-in')!.textContent).toBe('Nothing comes into Bee Hub from Mailchimp. That part isn’t open yet, and there’s nothing for you to do here.')
+    expect(q('mcg-rough-in')!.textContent).not.toMatch(/switched on/)
     await walkTo(1); await click(q('mcg-next'))
     expect(q('mcg-import-off')).toBeTruthy()
     expect(a.calls.some((c) => c.url.startsWith('/api/mailchimp/import?location_id'))).toBe(false)

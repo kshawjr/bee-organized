@@ -50,6 +50,10 @@ import {
 const n = (x) => Number(x || 0).toLocaleString('en-US')
 
 export const HONEST_LINE = 'This check is for right now. Bee Hub checks again just before anyone is sent, so if a Mailchimp email is switched back on in the meantime, it will stop then.'
+// Step 0, where bringing people in from Mailchimp is not open (the import
+// pilot, lib/mailchimp-pull-pilot.ts). Kevin's words, 2026-12-14: "isn’t
+// switched on" sent Tara looking for something to flip (FL-400).
+export const IMPORT_NOT_OPEN_LINE = 'Nothing comes into Bee Hub from Mailchimp. That part isn’t open yet, and there’s nothing for you to do here.'
 export const PAUSE_HOW = 'In Mailchimp, open Automations, find this name, then choose the arrow on the right of its row and Pause.'
 export const CHANGED_WORDS = 'Something changed since you looked, so nothing was done yet. Here are the new numbers.'
 
@@ -376,7 +380,7 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
           <div style={{ borderTop: rule, borderBottom: rule }}>
             <p data-testid="mcg-rough-in" style={{ padding: '20px 0', borderBottom: rule, fontSize: '16px', lineHeight: 1.6 }}>
               {!rough ? 'Counting the people in your Mailchimp…'
-                : rough.incoming === 'off' ? 'Bringing people in from Mailchimp isn’t switched on for your location yet.'
+                : rough.incoming === 'off' ? IMPORT_NOT_OPEN_LINE
                 : rough.incoming === 'failed' ? 'Bee Hub couldn’t count the people in your Mailchimp just now.'
                 : <>About <strong style={{ fontSize: '20px', color: T.primary }}>{n(rough.incoming.bringing)}</strong> {rough.incoming.bringing === 1 ? 'person' : 'people'} in your Mailchimp {rough.incoming.bringing === 1 ? 'isn’t' : 'aren’t'} in Bee Hub yet.</>}
             </p>
