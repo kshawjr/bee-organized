@@ -299,7 +299,7 @@ describe('4 · the Slack screen', () => {
 
   it('CONNECTED: the channel, the workspace, when the last alert arrived, and the three areas', async () => {
     answers['/connection-health'] = health({ slack: { lastPost: { status: 'accepted', error: null, at: new Date().toISOString() } } })
-    answers['/slack-auto-channels'] = () => json({ setUp: true, on: false, since: null, capped: false, cap: 15, connected: true, reconnected: true, canSet: true })
+    answers['/slack-auto-channels'] = () => json({ setUp: true, on: false, since: null, capped: false, cap: 30, connected: true, reconnected: true, canSet: true })
     await show(slack())
     expect(host.querySelector('[data-slack-screen]')!.getAttribute('data-slack-screen')).toBe('connected')
     expect(chip().textContent).toBe('Connected')
@@ -638,7 +638,7 @@ describe('7 · look only: the actions are the ones the old cards made', () => {
 
   it('Slack: the job channels switch is the same switch, making the same request', async () => {
     answers['/connection-health'] = health()
-    answers['/slack-auto-channels'] = (init: any) => json({ setUp: true, on: init.method === 'POST' ? JSON.parse(init.body).on : false, since: init.method === 'POST' ? '2026-11-25T12:00:00Z' : null, capped: false, cap: 15, connected: true, reconnected: true, canSet: true })
+    answers['/slack-auto-channels'] = (init: any) => json({ setUp: true, on: init.method === 'POST' ? JSON.parse(init.body).on : false, since: init.method === 'POST' ? '2026-11-25T12:00:00Z' : null, capped: false, cap: 30, connected: true, reconnected: true, canSet: true })
     await show(slack())
     const sw = host.querySelector('[data-slack-auto-switch]') as HTMLButtonElement
     expect(sw.closest('[data-conn-area]')!.querySelector('h2')!.textContent).toBe('Job channels')

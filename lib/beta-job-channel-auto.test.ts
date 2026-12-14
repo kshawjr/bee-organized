@@ -154,7 +154,7 @@ vi.mock('@/lib/engagements', () => ({
 }))
 
 const who = vi.hoisted(() => ({ user: null as any }))
-vi.mock('@/lib/auth', () => ({ requireAuth: async () => ({ id: who.user?.id }), getHubUser: async () => who.user }))
+vi.mock('@/lib/auth', () => ({ requireAuth: async () => ({ id: who.user?.id }), getHubUser: async () => who.user, isAdmin: (r: string) => r === 'super_admin' || r === 'admin' }))
 vi.mock('@/lib/read-only-access', () => ({ readOnlyWriteBlock: async () => null }))
 
 import * as check from '@/lib/db-columns-check'
@@ -168,6 +168,7 @@ import {
 } from '@/lib/job-channel-auto'
 import { GET as cronGET } from '@/app/api/cron/job-channels/route'
 import { GET as switchGET, POST as switchPOST } from '@/app/api/locations/[id]/slack-auto-channels/route'
+import { POST as byHandPOST } from '@/app/api/engagements/[id]/slack-channel/route'
 
 const db = supabaseService as any
 const LOC = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'       // reconnected
@@ -366,7 +367,7 @@ describe('TURNING THE SWITCH ON creates no channel for any job that already exis
     existing(40)
     const res = await switchPOST(req({ on: true }), { params: { id: LOC } })
     expect(res.status).toBe(200)
-    expect((await res.json())).toMatchObject({ setUp: true, on: true, capped: false, cap: 15 })
+    expect((await res.json())).toMatchObject({ setUp: true, on: true, capped: false, cap: 30 })
     expect(h.db.writes).toEqual(['update locations'])
     expect(slack.calls).toEqual([]); expect(h.jobber.said).toEqual([]); expect(claims()).toBe(0)
   })
@@ -440,48 +441,49 @@ describe('THE CEILING stops creation and says so', () => {
     return ids
   }
 
-  it('the ceiling is 15 in any 24 hours', () => {
-    expect(AUTO_CHANNEL_DAILY_CAP).toBe(15)
+  it('the ceiling is 30 in any 24 hours', () => {
+    expect(AUTO_CHANNEL_DAILY_CAP).toBe(30)
     expect(AUTO_CHANNEL_WINDOW_MS).toBe(86_400_000)
   })
 
-  it('15 are made; the 16th and every one after is not — Slack is not asked, the job is still saved, the log line says why', async () => {
+  it('30 are made; the 31st and every one after is not — Slack is not asked, the job is still saved, the log line says why', async () => {
     switchOn()
-    const ids = freshJobs(1, 22)
+    const ids = freshJobs(1, 37)
     const notes: any[] = []
     for (const id of ids) notes.push((await jobCreate(id)).note)
-    expect(made()).toHaveLength(15)
-    expect(notes.slice(0, 15).every(n => n === 'auto channel made')).toBe(true)
-    expect(notes.slice(15)).toEqual(Array(7).fill('auto channel NOT made — daily ceiling of 15 reached'))
-    expect(h.db.tables.engagements.filter((e: any) => e.slack_channel_id)).toHaveLength(15)
-    expect(h.db.tables.jobs).toHaveLength(22)
+    expect(made()).toHaveLength(30)
+    expect(notes.slice(0, 30).every(n => n === 'auto channel made')).toBe(true)
+    expect(notes.slice(30)).toEqual(Array(7).fill('auto channel NOT made — daily ceiling of 30 reached'))
+    expect(h.db.tables.engagements.filter((e: any) => e.slack_channel_id)).toHaveLength(30)
+    expect(h.db.tables.jobs).toHaveLength(37)
     // The stopped ones hold no claim, so they do not count against tomorrow.
-    expect(claims()).toBe(15)
+    expect(claims()).toBe(30)
   })
 
   it('THE OWNER IS TOLD: the location is stamped, and the switch’s own route answers "capped"', async () => {
     switchOn()
-    for (const id of freshJobs(1, 15)) await jobCreate(id)
+    for (const id of freshJobs(1, 30)) await jobCreate(id)
     expect(locRow().slack_auto_channels_capped_at).toBeNull()
     expect((await (await switchGET(req(), { params: { id: LOC } })).json()).capped).toBe(false)
-    for (const id of freshJobs(16, 1)) await jobCreate(id)
+    for (const id of freshJobs(31, 1)) await jobCreate(id)
     expect(locRow().slack_auto_channels_capped_at).toBeTruthy()
-    expect(await (await switchGET(req(), { params: { id: LOC } })).json()).toMatchObject({ on: true, capped: true, cap: 15 })
+    expect(await (await switchGET(req(), { params: { id: LOC } })).json()).toMatchObject({ on: true, capped: true, cap: 30 })
   })
 
-  it('20 jobs landing in the SAME instant never go over 15', async () => {
+  it('40 jobs landing in the SAME instant never go over 30', async () => {
     switchOn()
-    const ids = freshJobs(1, 20)
+    const ids = freshJobs(1, 40)
     await Promise.all(ids.map(id => jobCreate(id)))
-    expect(made().length).toBeLessThanOrEqual(15)
-    expect(h.db.tables.engagements.filter((e: any) => e.slack_channel_id).length).toBeLessThanOrEqual(15)
+    expect(made().length).toBeLessThanOrEqual(30)
+    expect(h.db.tables.engagements.filter((e: any) => e.slack_channel_id).length).toBeLessThanOrEqual(30)
     expect(locRow().slack_auto_channels_capped_at).toBeTruthy()
   })
 
   it('it is per location: one location at its ceiling does not stop another', async () => {
     switchOn(); switchOn(LOC_B)
     h.db.tables.hub_users.push({ id: 'u-owner-b', role: 'owner', location_id: LOC_B, email: 'ownerb@bee.test', full_name: 'Otto Owner' })
-    for (const id of freshJobs(1, 16)) await jobCreate(id)
+    for (const id of freshJobs(1, 31)) await jobCreate(id)
+    expect(locRow().slack_auto_channels_capped_at).toBeTruthy()   // A really is at its ceiling
     const [b] = freshJobs(100, 1, LOC_B)
     expect((await jobCreate(b, LOC_B)).note).toMatch(/^auto channel made/)
     expect(locRow(LOC_B).slack_auto_channels_capped_at).toBeNull()
@@ -490,7 +492,7 @@ describe('THE CEILING stops creation and says so', () => {
   it('it is a rolling 24 hours: channels older than that no longer count, and the "capped" notice lapses by itself', async () => {
     switchOn()
     const old = new Date(Date.now() - AUTO_CHANNEL_WINDOW_MS - 60_000).toISOString()
-    for (let i = 1; i <= 15; i++) h.db.tables.engagements.push(eng(i, LOC, { slack_channel_id: `COLD${i}`, slack_channel_name: `old-${i}`, slack_channel_auto_at: old }))
+    for (let i = 1; i <= 30; i++) h.db.tables.engagements.push(eng(i, LOC, { slack_channel_id: `COLD${i}`, slack_channel_name: `old-${i}`, slack_channel_auto_at: old }))
     const [id] = freshJobs(50, 1)
     expect((await jobCreate(id)).note).toBe('auto channel made')
     const now = Date.now()
@@ -501,7 +503,7 @@ describe('THE CEILING stops creation and says so', () => {
 
   it('channels made by hand with the Slack mark do not count against it', async () => {
     switchOn()
-    for (let i = 1; i <= 30; i++) h.db.tables.engagements.push(eng(i, LOC, { slack_channel_id: `CHAND${i}`, slack_channel_name: `hand-${i}` }))
+    for (let i = 1; i <= 40; i++) h.db.tables.engagements.push(eng(i, LOC, { slack_channel_id: `CHAND${i}`, slack_channel_name: `hand-${i}` }))
     const [id] = freshJobs(50, 1)
     expect((await jobCreate(id)).note).toBe('auto channel made')
   })
@@ -513,10 +515,29 @@ describe('THE CEILING stops creation and says so', () => {
     h.db.fail = (table: string, op: string) => (table === 'engagements' && op === 'select' && ++selects === 2 ? { message: 'connection reset' } : null)
     const r = await autoCreateJobChannel(db, { engagementId: engId(1), locationUuid: LOC, jobCreatedAt: AFTER, baseUrl: null })
     expect(selects).toBeGreaterThanOrEqual(2)
-    expect(r).toEqual({ status: 'capped', cap: 15 })
+    expect(r).toEqual({ status: 'capped', cap: 30 })
     expect(made()).toEqual([])
     expect(engRow(1).slack_channel_auto_at).toBeNull()
     void id
+  })
+
+  it('THE CEILING IS AUTOMATIC ONLY: at a location that has hit it, "Put this job in Slack" by hand still makes the channel', async () => {
+    switchOn()
+    const ids = freshJobs(1, AUTO_CHANNEL_DAILY_CAP + 1)
+    for (const id of ids) await jobCreate(id)
+    const refused = AUTO_CHANNEL_DAILY_CAP + 1
+    expect(made()).toHaveLength(AUTO_CHANNEL_DAILY_CAP)
+    expect(locRow().slack_auto_channels_capped_at).toBeTruthy()
+    expect(engRow(refused).slack_channel_id).toBeNull()
+    // The paused notice tells the owner to tap the Slack mark. It must work.
+    who.user = { id: 'u-owner', role: 'owner', location_id: LOC }
+    const res = await byHandPOST(req({}), { params: { id: engId(refused) } })
+    expect(res.status).toBe(200)
+    expect(made()).toHaveLength(AUTO_CHANNEL_DAILY_CAP + 1)
+    expect(engRow(refused).slack_channel_id).toBeTruthy()
+    // …and the by-hand route never reads the automatic path at all.
+    const src = readFileSync('app/api/engagements/[id]/slack-channel/route.ts', 'utf8')
+    expect(src).not.toMatch(/job-channel-auto|AUTO_CHANNEL_DAILY_CAP|slack_channel_auto_at|capped/)
   })
 
   it('turning the switch off clears the notice', async () => {
@@ -529,7 +550,7 @@ describe('THE CEILING stops creation and says so', () => {
     expect(autoNote({ status: 'off' })).toBeNull()
     expect(autoNote({ status: 'not_set_up_yet' })).toBeNull()
     expect(autoNote({ status: 'created', channelId: 'C', notAdded: 2 })).toBe('auto channel made, 2 not added')
-    expect(autoNote({ status: 'capped', cap: 15 })).toBe('auto channel NOT made — daily ceiling of 15 reached')
+    expect(autoNote({ status: 'capped', cap: 30 })).toBe('auto channel NOT made — daily ceiling of 30 reached')
     expect(autoNote({ status: 'skipped', why: 'has_channel' })).toBeNull()
     expect(autoNote({ status: 'skipped', why: 'not_reconnected' })).toBe('auto channel skipped — not_reconnected')
   })

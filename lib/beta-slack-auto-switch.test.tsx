@@ -15,7 +15,7 @@ import SlackAutoChannels, { AUTO_LABEL, AUTO_OFF_LINE, AUTO_NEEDS_RECONNECT, AUT
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 const LOC = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-const OFF = { setUp: true, on: false, since: null, capped: false, cap: 15, connected: true, reconnected: true, canSet: true }
+const OFF = { setUp: true, on: false, since: null, capped: false, cap: 30, connected: true, reconnected: true, canSet: true }
 const ON = { ...OFF, on: true, since: '2026-11-12T21:02:00Z' }
 
 let answer: any, postAnswer: any, calls: { url: string; method: string; body: any }[]
@@ -67,8 +67,8 @@ describe('the switch for automatic job channels', () => {
     expect(sw()!.getAttribute('aria-checked')).toBe('true')
     const line = host.querySelector('[data-slack-auto-on]')!.textContent!
     expect(line).toMatch(/^On since .+\. Each job created in Jobber after that gets its own channel/)
-    expect(line).toContain(autoOnLine(15))
-    expect(autoOnLine(15)).toBe('Each job created in Jobber after that gets its own channel, and people are added as you put them on its visits. Jobs you already had are left alone. Bee Hub makes at most 15 a day.')
+    expect(line).toContain(autoOnLine(30))
+    expect(autoOnLine(30)).toBe('Each job created in Jobber after that gets its own channel, and people are added as you put them on its visits. Jobs you already had are left alone. Bee Hub makes at most 30 a day.')
     expect(host.querySelector('[data-slack-auto-off]')).toBeNull()
   })
 
@@ -106,8 +106,8 @@ describe('the switch for automatic job channels', () => {
     answer = { ...ON, capped: true }
     await mount()
     const box = host.querySelector('[data-slack-auto-capped]')!
-    expect(box.textContent).toBe(autoCappedLine(15))
-    expect(autoCappedLine(15)).toBe('Paused: 15 channels were made in 24 hours, the most Bee Hub makes on its own. Jobs created since then have no channel. To give one a channel, open the job and tap the Slack mark. It starts again by itself within 24 hours.')
+    expect(box.textContent).toBe(autoCappedLine(30))
+    expect(autoCappedLine(30)).toBe('Paused: 30 channels were made in 24 hours, the most Bee Hub makes on its own. Jobs created since then have no channel. To give one a channel, open the job and tap the Slack mark. It starts again by itself within 24 hours.')
     expect(box.getAttribute('role')).toBe('status')
     expect(sw()!.getAttribute('aria-checked')).toBe('true')          // still on: it is paused, not turned off
   })

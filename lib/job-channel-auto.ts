@@ -38,11 +38,20 @@
 //      with its own refusals (closed, not ready, name, Slack down). If it
 //      makes nothing, the claim is given back.
 //
-// THE CEILING IS 15. Measured over 30 days before this was built: 557 new
-// jobs across 44 locations, the busiest single location-day had 12, and 95%
-// of location-days had 3 or fewer. 15 is above the busiest real day, so no
-// real day is cut short, and it is what a fault (a replay storm, a bulk
-// change in Jobber) is held to: 15 channels, not hundreds.
+// THE CEILING IS 30 (raised from 15 on 2026-12-14, Kevin's call). It is a
+// fault limit, not a working limit: what a replay storm or a bulk change in
+// Jobber is held to, 30 channels in a day, not hundreds. A real day is not
+// meant to reach it.
+// Why 30: a precaution, not a fix. When it was raised no location had ever
+// reached 15 (slack_auto_channels_capped_at empty everywhere), only Portland
+// and Scottsdale had the switch on, 21 automatic channels had been made in
+// all, and no location had made more than 3 in one day. The only measure of
+// a busy day is still the one taken before this was built (30 days, 557 new
+// jobs across 44 locations, busiest location-day 12), and 15 left little
+// room above that. 30 gives a busy location room to grow and still stops a
+// runaway well short of hundreds.
+// Before raising it again, measure the busiest real location-day: the
+// ceiling must stay well above it.
 //
 // UNBOOKED JOBS get a channel like any other: the trigger is the job being
 // created, not it being put on the calendar. The channel needs no team and
@@ -52,7 +61,7 @@
 // ─────────────────────────────────────────────────────────────
 import { createJobChannel, loadEngagementForBees, readLocationSlackFull, type Db } from '@/lib/engagement-bees'
 
-export const AUTO_CHANNEL_DAILY_CAP = 15
+export const AUTO_CHANNEL_DAILY_CAP = 30
 export const AUTO_CHANNEL_WINDOW_MS = 24 * 60 * 60 * 1000
 
 const missing = (msg: unknown, col: RegExp) => {
