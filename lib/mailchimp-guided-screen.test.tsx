@@ -347,7 +347,9 @@ describe('one step at a time', () => {
     expect(q('mcg-rough-in')!.textContent).toBe('Nothing comes into Bee Hub from Mailchimp. That part isn’t open yet, and there’s nothing for you to do here.')
     expect(q('mcg-rough-in')!.textContent).not.toMatch(/switched on/)
     await walkTo(1); await click(q('mcg-next'))
-    expect(q('mcg-import-off')).toBeTruthy()
+    // Kevin's words, 2026-12-14, exactly.
+    expect(q('mcg-import-off')!.textContent).toBe('Nothing comes into Bee Hub from Mailchimp, so there’s nothing to choose here. That part isn’t open yet.')
+    expect(q('mcg-import-off')!.textContent).not.toMatch(/switched on/)
     expect(a.calls.some((c) => c.url.startsWith('/api/mailchimp/import?location_id'))).toBe(false)
   })
   it('a different list starts the later steps again', async () => {

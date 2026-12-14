@@ -54,6 +54,8 @@ export const HONEST_LINE = 'This check is for right now. Bee Hub checks again ju
 // pilot, lib/mailchimp-pull-pilot.ts). Kevin's words, 2026-12-14: "isn’t
 // switched on" sent Tara looking for something to flip (FL-400).
 export const IMPORT_NOT_OPEN_LINE = 'Nothing comes into Bee Hub from Mailchimp. That part isn’t open yet, and there’s nothing for you to do here.'
+// Step 2, the same case, Kevin's words 2026-12-14.
+export const IMPORT_NOT_OPEN_STEP2 = 'Nothing comes into Bee Hub from Mailchimp, so there’s nothing to choose here. That part isn’t open yet.'
 export const PAUSE_HOW = 'In Mailchimp, open Automations, find this name, then choose the arrow on the right of its row and Pause.'
 export const CHANGED_WORDS = 'Something changed since you looked, so nothing was done yet. Here are the new numbers.'
 
@@ -433,7 +435,7 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
           {canImport === null ? <p style={muted}>Checking…</p>
             : canImport ? <MailchimpImportScreen locationId={locationId} fetchImpl={fetchImpl} embed={{ onBack: () => move(backPlace(place)), onNext: () => move(nextPlace(place)), onCount: setLiveIn }} />
             : <>
-                <p data-testid="mcg-import-off" style={muted}>Bringing people in from Mailchimp isn’t switched on for your location yet, so there’s nothing to choose here.</p>
+                <p data-testid="mcg-import-off" style={muted}>{IMPORT_NOT_OPEN_STEP2}</p>
                 <div data-mcg-actions>
                   <Btn variant="outline" data-testid="mcg-back" onClick={() => move(backPlace(place))}>Back</Btn>
                   <Btn variant="primary" data-testid="mcg-next" onClick={() => move(nextPlace(place))}>Next</Btn>
