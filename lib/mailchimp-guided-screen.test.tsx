@@ -352,6 +352,30 @@ describe('one step at a time', () => {
     expect(q('mcg-import-off')!.textContent).not.toMatch(/switched on/)
     expect(a.calls.some((c) => c.url.startsWith('/api/mailchimp/import?location_id'))).toBe(false)
   })
+  // Kevin 2026-12-14: step 2's "Untick anyone" intro shows only when there
+  // is someone to tick; otherwise it contradicted the line beneath it.
+  const INTRO = 'These people are in your Mailchimp but not in Bee Hub. Untick anyone you want to leave out. Nobody is brought in until the last step.'
+  const step2 = () => host.querySelector('[data-testid="mcg-step-2"]')!.textContent || ''
+  it('step 2 intro: shown when there are people to tick', async () => {
+    await mount(api())
+    await walkTo(2)
+    expect(host.querySelectorAll('[data-testid="mci-review"] input[type="checkbox"]:not([disabled])').length).toBeGreaterThan(0)
+    expect(step2()).toContain(INTRO)
+  })
+  it('step 2 intro: hidden when bringing people in is not open', async () => {
+    await mount(api({ available: false }))
+    await walkTo(1); await click(q('mcg-next'))
+    expect(q('mcg-import-off')).toBeTruthy()
+    expect(step2()).not.toContain('Untick anyone')
+    expect(step2()).not.toContain('These people are in your Mailchimp')
+  })
+  it('step 2 intro: hidden when the import is open but nobody is new', async () => {
+    await mount(api({ importModel: { ...EMPTY_IMPORT } }))
+    await walkTo(2)
+    expect(host.querySelector('[data-testid="mci-review"]')).toBeTruthy()
+    expect(step2()).not.toContain('Untick anyone')
+    expect(step2()).not.toContain('These people are in your Mailchimp')
+  })
   it('a different list starts the later steps again', async () => {
     const onListChanged = vi.fn()
     const a = api({ audiences: [{ id: 'list1', name: 'Bee Organized Friends' }, { id: 'list2', name: 'Second List' }] })

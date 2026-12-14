@@ -56,6 +56,7 @@ export const HONEST_LINE = 'This check is for right now. Bee Hub checks again ju
 export const IMPORT_NOT_OPEN_LINE = 'Nothing comes into Bee Hub from Mailchimp. That part isn’t open yet, and there’s nothing for you to do here.'
 // Step 2, the same case, Kevin's words 2026-12-14.
 export const IMPORT_NOT_OPEN_STEP2 = 'Nothing comes into Bee Hub from Mailchimp, so there’s nothing to choose here. That part isn’t open yet.'
+export const STEP2_INTRO = 'These people are in your Mailchimp but not in Bee Hub. Untick anyone you want to leave out. Nobody is brought in until the last step.'
 export const PAUSE_HOW = 'In Mailchimp, open Automations, find this name, then choose the arrow on the right of its row and Pause.'
 export const CHANGED_WORDS = 'Something changed since you looked, so nothing was done yet. Here are the new numbers.'
 
@@ -326,6 +327,10 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
 
   // ── The direction picture's numbers: the headline numbers only ──
   const [liveIn, setLiveIn] = useState(null)    // step 2's own count, as ticks change
+  // Step 2's people who can be ticked at all. Its intro ("Untick anyone…")
+  // shows only when this is above 0: Kevin 2026-12-14, it contradicted the
+  // nothing-to-choose line beneath it.
+  const [tickable, setTickable] = useState(null)
   const [liveOut, setLiveOut] = useState(null)  // step 3's own count, as ticks change
   const roughIn = !rough ? null : rough.incoming === 'off' ? 0 : typeof rough.incoming === 'object' ? rough.incoming.bringing : null
   const roughOut = !rough ? null : typeof rough.outgoing === 'object' ? rough.outgoing.sending : null
@@ -431,9 +436,9 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
       {/* ── Step 2 ── */}
       {step === 2 && (
         <div data-testid="mcg-step-2" style={{ display: 'grid', gap: '20px' }}>
-          <Head title="Who comes into Bee Hub?" line="These people are in your Mailchimp but not in Bee Hub. Untick anyone you want to leave out. Nobody is brought in until the last step." />
+          <Head title="Who comes into Bee Hub?" line={canImport === true && tickable > 0 ? STEP2_INTRO : null} />
           {canImport === null ? <p style={muted}>Checking…</p>
-            : canImport ? <MailchimpImportScreen locationId={locationId} fetchImpl={fetchImpl} embed={{ onBack: () => move(backPlace(place)), onNext: () => move(nextPlace(place)), onCount: setLiveIn }} />
+            : canImport ? <MailchimpImportScreen locationId={locationId} fetchImpl={fetchImpl} embed={{ onBack: () => move(backPlace(place)), onNext: () => move(nextPlace(place)), onCount: setLiveIn, onTickable: setTickable }} />
             : <>
                 <p data-testid="mcg-import-off" style={muted}>{IMPORT_NOT_OPEN_STEP2}</p>
                 <div data-mcg-actions>
