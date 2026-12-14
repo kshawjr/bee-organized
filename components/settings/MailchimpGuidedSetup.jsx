@@ -171,7 +171,6 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
   const [checkedAgain, setCheckedAgain] = useState(false)
   const check = emailCheck(ov)
   const safe = check.kind === 'clear'
-  const live = ov && ov.live === true
   const list = (listName || '').trim() || 'your Mailchimp list'
 
   // Is bringing people in switched on here? (Pilot locations only.)
@@ -264,8 +263,8 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
       const inc = im ? incomingNumbers(im.j.model) : { bringing: 0, leftOut: 0 }
       const ids = im ? tickedToBringIn(im.j.model) : []
       const outRough = outgoingNumbers(rv.j.model)
-      // Ask the sending code whenever sending is switched on — even with
-      // nobody to send: the first send always answers with a question (never
+      // Always ask the sending code (2026-12-14: no hand switch to wait on;
+      // the server checks the roll-out list itself) — even with nobody to send: the first send always answers with a question (never
       // a send) and the owner's yes is what finishes the set-up (2026-11-27).
       // The flow check again, fresh: while a flow is live, or Mailchimp can't
       // be read, nothing at all is done here — the design's one off button.
@@ -273,7 +272,7 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
       const now = emailCheck(fresh.ok ? fresh.j : null)
       if (now.kind === 'live') hold = { kind: 'live', flows: now.flows }
       else if (now.kind === 'unreadable') hold = { kind: 'unreadable' }
-      if (!hold && live) {
+      if (!hold) {
         const s = await getJson(doFetch, '/api/mailchimp/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location_id: locationId }) })
         if (!s.ok) { setAsk({ error: 'Bee Hub couldn’t check just now. Nothing was sent. Please try again in a few minutes.' }); return }
         if (s.j.reason === 'needs_confirmation' && s.j.confirm) confirm = s.j.confirm
@@ -284,7 +283,7 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
       }
       setAsk({ incoming: inc.bringing, ids, leftIn: inc.leftOut, outgoing: confirm ? Number(confirm.count) : 0, outRough, confirm, hold })
     } catch { setAsk({ error: 'Bee Hub couldn’t check just now. Nothing was done. Please try again in a few minutes.' }) }
-  }, [locationId, canImport, live])
+  }, [locationId, canImport])
   useEffect(() => { if (place.step === STEP_COUNT && canImport !== null && !result) loadAsk() }, [place.step, canImport])
 
   async function finish() {
@@ -332,7 +331,7 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
     if (result) return { active, ...flowFinish(result.inn, result.out) }
     if (step === STEP_COUNT) {
       if (!ask || ask.loading || ask.error) return { active, incoming: null, outgoing: null }
-      return { active, incoming: ask.incoming, outgoing: ask.hold || !live ? 0 : ask.outgoing }
+      return { active, incoming: ask.incoming, outgoing: ask.hold ? 0 : ask.outgoing }
     }
     if (step === 2) return { active, incoming: canImport === false ? 0 : liveIn, outgoing: roughOut }
     if (step === 3) return { active, incoming: roughIn, outgoing: liveOut }
@@ -392,7 +391,6 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
           )}
           <EmailCheckBox check={check} onCheck={checkAgain} checking={checking} status={checkedAgain && !checking ? stillWords : null} />
           <p data-testid="mcg-honest" style={muted}>{HONEST_LINE}</p>
-          {!live && <Amber testid="mcg-not-live">Sending to Mailchimp isn’t switched on for your location yet. You can get everything ready; we’ll let you know when it’s on.</Amber>}
           <div><Btn variant="primary" data-testid="mcg-begin" disabled={!safe} onClick={() => move(nextPlace(place))}>Let’s begin</Btn></div>
         </div>
       )}
@@ -475,7 +473,6 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
                   </p>
                   <p data-testid="mcg-out-count" style={{ padding: '20px 0', fontSize: '20px', lineHeight: 1.4, fontWeight: 700, color: T.primary }}>
                     {ask.hold ? 'Nobody can be sent over yet.'
-                      : !live ? 'Nobody can be sent over yet: sending to Mailchimp isn’t switched on for your location.'
                       : ask.outgoing > 0 ? `Send ${peopleWords(ask.outgoing)} over to ${list}.` : `Nobody needs sending over to ${list}.`}
                   </p>
                 </div>

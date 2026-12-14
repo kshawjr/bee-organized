@@ -379,6 +379,7 @@ describe('a location with the sending switch OFF can be read, and still cannot b
   it('the sending switch is still checked in the sending code, byte for byte (pinned above)', () => {
     const src = readFileSync(join(process.cwd(), 'lib/mailchimp-' + 'sync.ts'), 'utf8')
     // 2026-11-25, FL-75 slice 6: same check, new helper name (refuse, not zeroReport).
-    expect(src).toContain("if (!loc.mailchimp_sync_live) return refuse('sync_not_enabled')")
+    // 2026-12-14: Kevin's ruling — the roll-out list is the check, not his switch.
+    expect(src).toContain("if (!mailchimpSendingOn(loc.id)) return refuse('sync_not_enabled')")
   })
 })

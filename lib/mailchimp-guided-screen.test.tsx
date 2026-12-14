@@ -180,10 +180,11 @@ describe('the overview: honest, not a guarantee', () => {
     await mount(a)
     expect(q('mcg-conditional')!.textContent).toBe('“Profile Quiz - Welcome Flow” is on, but it only emails people tagged “Profile Quiz”. Bee Hub won’t send that tag.')
   })
-  it('the switch off is said on the overview', async () => {
+  it('2026-12-14, FL-400: the overview never says sending isn’t switched on, whatever the old switch says', async () => {
     const a = api({ overview: { ...NEVER, live: false } })
     await mount(a)
-    expect(q('mcg-not-live')!.textContent).toContain('Sending to Mailchimp isn’t switched on for your location yet.')
+    expect(q('mcg-not-live')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/Sending to Mailchimp isn.t switched on|sent over yet: sending/)
   })
 })
 
@@ -488,13 +489,15 @@ describe('the last step: what slices 6 and 7 proved still holds', () => {
     expect(finishLabel(0, 0)).toBeNull()
     expect(finishLabel(0, 0, true)).toBe('Finish set-up')
   })
-  it('the switch off: nothing is sent and it says why', async () => {
-    const a = api({ overview: { ...NEVER, live: false }, available: false })
-    await mount(a)
-    await walkTo(1); await click(q('mcg-next')); await click(q('mcg-next')); await click(q('mc-done'))
-    expect(q('mcg-out-count')!.textContent).toContain('sending to Mailchimp isn’t switched on')
-    expect(q('mcg-finish')!.disabled).toBe(true)
-    expect(a.of('/api/mailchimp/sync')).toEqual([])
+  it('2026-12-14, FL-400: an overview that says not live (or none at all) never shows "isn’t switched on"; the server is asked and answers', async () => {
+    for (const overview of [{ ...NEVER, live: false }]) {
+      const a = api({ overview, available: false })
+      await mount(a)
+      await walkTo(1); await click(q('mcg-next')); await click(q('mcg-next')); await click(q('mc-done'))
+      expect(document.body.textContent).not.toMatch(/Sending to Mailchimp isn.t switched on|sent over yet: sending/)
+      expect(a.of('/api/mailchimp/sync')).toHaveLength(1)
+      expect(q('mcg-out-count')!.textContent).toMatch(/Send .* over to/)
+    }
   })
   it('finish words: a stopped-partway send, Mailchimp turning people down, and the end only when it really ran to the end', () => {
     const f = finishLines(null, { ran: true, complete: false, pushed: 10, already: 1, failed: 2, held_back: 0, remaining: 5, tags_held: [] }, 'Friends')

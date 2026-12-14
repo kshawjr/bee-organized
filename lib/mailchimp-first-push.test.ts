@@ -28,7 +28,11 @@ import { enforceRealRules } from './db-rules-check'
 import { syncResultWords } from '@/components/settings/MailchimpSyncAnswer'
 import { withoutNetworkUnlock } from './network/network-unlock-footprint'
 
-const LOC = '11111111-1111-4111-8111-111111111111'
+// Test Location's real id: the sending code asks the real roll-out list
+// (lib/mailchimp-rollout.ts mailchimpSendingOn) since 2026-12-14, so these
+// tests run at a location that is on it.
+const LOC = 'a8fe17f6-fd16-4ed3-8730-550a65d69ad6'
+const OFF_LIST = '11111111-1111-4111-8111-111111111111'
 const LIST = 'list1'
 const TOKEN = 'tok-SECRET-123'
 const noSleep = async () => {}
@@ -244,26 +248,101 @@ const confirmOf = (r: any, tagsOk?: string[]) => ({ count: r.confirm.count, list
 const THREE = () => [lead('a', 'a@x.com'), lead('b', 'b@x.com'), lead('c', 'c@x.com')]
 
 // ═════════════════════════════════════════════════════════════
-describe('P1. nothing sends while the switch is off, by any route', () => {
-  it('switch off → refused before anything is read: no Mailchimp request, no flows read, no records read, no writes', async () => {
-    const s = setup({ leads: THREE(), location: { mailchimp_sync_live: false } })
-    const r = await s.run({ count: 3, listId: LIST, flows: 'anything' })
+describe('P1. nothing sends at a location off the roll-out list, by any route; Kevin\'s switch no longer gates (2026-12-14)', () => {
+  it('off the roll-out list → refused before anything is read, even with the old switch on: no Mailchimp request, no flows, no records, no writes', async () => {
+    const s = setup({ leads: THREE(), location: { id: OFF_LIST, mailchimp_sync_live: true } })
+    const r = await syncWebsiteLeadsToMailchimp(OFF_LIST, { confirm: { count: 3, listId: LIST, flows: 'anything' } }, { db: s.dbx.db, fetchImpl: s.mc.fetchImpl as any, sleep: noSleep } as any)
     expect(r).toMatchObject({ ran: false, reason: 'sync_not_enabled', pushed: 0 })
     expect(s.mc.reqs).toEqual([])
-    expect(s.flowCalls.n).toBe(0)
-    expect(s.reviewCalls.n).toBe(0)
     expect(s.dbx.writes).toEqual([])
   })
-  it('the switch is in the sending code, and the route only relays', () => {
+  it('on the roll-out list with the old switch OFF → not refused for it: the first sync asks the owner, as it would with the switch on', async () => {
+    const off = setup({ leads: THREE(), location: { mailchimp_sync_live: false } })
+    const on = setup({ leads: THREE(), location: { mailchimp_sync_live: true } })
+    const a = await off.run(), b = await on.run()
+    expect(a.reason).toBe('needs_confirmation')
+    expect(a.reason).toBe(b.reason)
+    expect((a as any).confirm?.count).toBe(3)
+    expect(off.posts()).toEqual([])
+  })
+  it('the roll-out check is in the sending code, before the first network call; the switch is not a gate there; the route only relays', () => {
     const engine = readFileSync(join(process.cwd(), 'lib/mailchimp-' + 'sync.ts'), 'utf8')
-    expect(engine).toContain("if (!loc.mailchimp_sync_live) return refuse('sync_not_enabled')")
-    // the switch is checked before the first network call in the file
-    const sw = engine.indexOf("if (!loc.mailchimp_sync_live)")
+    const code = engine.split('\n').filter((l) => !l.trimStart().startsWith('//')).join('\n')
+    expect(code).toContain("if (!mailchimpSendingOn(loc.id)) return refuse('sync_not_enabled')")
+    expect(code).not.toMatch(/!loc\.mailchimp_sync_live/)
+    const sw = engine.indexOf("if (!mailchimpSendingOn(loc.id))")
     const firstRead = engine.indexOf('const flows = await readNowFlows()')
     expect(sw).toBeGreaterThan(0)
     expect(firstRead).toBeGreaterThan(sw)
     const route = readFileSync(join(process.cwd(), 'app/api/mailchimp/sync/route.ts'), 'utf8').split('\n').filter((l) => !l.trimStart().startsWith('//')).join('\n')
     expect(route).not.toMatch(/mailchimp_sync_live/)
+  })
+})
+
+// ═════════════════════════════════════════════════════════════
+// 2026-12-14, Kevin's ruling: the switch stops gating. What must still stand
+// in front of a first send, pinned with the switch OFF so it cannot be the
+// thing doing the refusing.
+describe('P1b. with the switch gone, the three locks that protect a first send still hold', () => {
+  const OFF = { mailchimp_sync_live: false }
+  it('the old-unsubscribe read not done → said_no_read_pending, nothing sent', async () => {
+    const s = setup({ leads: THREE(), location: { ...OFF, mailchimp_said_no_read_at: null } })
+    const r = await s.run({ count: 3, listId: LIST, flows: 'anything' })
+    expect(r.reason).toBe('said_no_read_pending')
+    expect(s.mc.reqs).toEqual([])
+  })
+  it('the read was for ANOTHER audience (an audience switch) → said_no_read_pending', async () => {
+    const s = setup({ leads: THREE(), location: { ...OFF, mailchimp_said_no_read_list: 'old-list' } })
+    expect((await s.run()).reason).toBe('said_no_read_pending')
+    expect(s.mc.reqs).toEqual([])
+  })
+  it('the read came BEFORE the current connection (a reconnect) → said_no_read_pending', async () => {
+    const s = setup({ leads: THREE(), location: { ...OFF, mailchimp_said_no_read_at: '2026-12-14T17:10:06.000Z', mailchimp_connected_at: '2026-12-14T17:52:34.744Z' } })
+    expect((await s.run()).reason).toBe('said_no_read_pending')
+    expect(s.mc.reqs).toEqual([])
+  })
+  it('a live welcome journey → signup_flows_live, nothing sent', async () => {
+    const s = setup({ leads: THREE(), location: OFF, flows: [flow({ status: 'sending', live: true })] })
+    const r = await s.run({ count: 3, listId: LIST, flows: 'anything' })
+    expect(r.reason).toBe('signup_flows_live')
+    expect(s.posts()).toEqual([])
+  })
+  it('the old-unsubscribe read is still asked before the flows, in the code', () => {
+    const engine = readFileSync(join(process.cwd(), 'lib/mailchimp-' + 'sync.ts'), 'utf8')
+    const gate = engine.indexOf("if (!mailchimpSendingOn(loc.id))")
+    const read = engine.indexOf("return refuse('said_no_read_pending'")
+    const flows = engine.indexOf('const flows = await readNowFlows()')
+    expect(gate).toBeGreaterThan(0)
+    expect(read).toBeGreaterThan(gate)
+    expect(flows).toBeGreaterThan(read)
+  })
+})
+
+// Northwest Arkansas on 14 Dec, field for field: connected 17:52:34, read done
+// 17:52:54 for its own audience, review done, switch on, first sync not done.
+// One press from finishing. The change must leave her exactly there.
+describe('P1c. Northwest Arkansas, as she is: one press from finishing, and nothing resets her', () => {
+  const TARA = {
+    mailchimp_sync_live: true, mailchimp_first_sync_at: null,
+    mailchimp_connected_at: '2026-12-14T17:52:34.744Z',
+    mailchimp_said_no_read_at: '2026-12-14T17:52:54.772Z',
+    mailchimp_review_done_at: '2026-12-14T18:09:02.648Z',
+  }
+  for (const live of [true, false]) {
+    it(`switch ${live ? 'on (as today)' : 'off (if it were ever wiped again)'}: the press asks her to confirm, and nothing about her connection is written`, async () => {
+      const s = setup({ leads: THREE(), location: { ...TARA, mailchimp_sync_live: live } })
+      const r = await s.run()
+      expect(r.reason).toBe('needs_confirmation')
+      expect(s.dbx.writes.filter((w) => w.table === 'locations')).toEqual([])
+      expect(s.dbx.location).toMatchObject({ ...TARA, mailchimp_sync_live: live })
+    })
+  }
+  it('and her yes sends them and finishes the set-up', async () => {
+    const s = setup({ leads: THREE(), location: TARA })
+    const ask = await s.run()
+    const done = await s.run(confirmOf(ask))
+    expect(done).toMatchObject({ ran: true, pushed: 3 })
+    expect(firstSyncAt(s)).not.toBeNull()
   })
 })
 
