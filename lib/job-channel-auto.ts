@@ -47,8 +47,7 @@
 // and Scottsdale had the switch on, 21 automatic channels had been made in
 // all, and no location had made more than 3 in one day. The only measure of
 // a busy day is still the one taken before this was built (30 days, 557 new
-// jobs across 44 locations, busiest location-day 12). 30 gives a busy
-// location room to grow and still stops a runaway well short of hundreds.
+// jobs across 44 locations, busiest location-day 12).
 // Before raising it again, measure the busiest real location-day: the
 // ceiling must stay well above it.
 //
