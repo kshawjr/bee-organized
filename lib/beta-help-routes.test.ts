@@ -9,6 +9,9 @@
 //   · an editor's POST lands the row at the bottom of its level
 //   · the sign route refuses an over-limit or wrong-type file in words
 //   · a missing help_entries table degrades to an empty tree, never a 500
+//   · move to another topic or section: each guard rail refused on its own,
+//     the row lands last, both levels renumber, PATCH still pins the parent
+//   · deleting a section hides all under it; restoring brings it all back
 //   · the pure helpers: tree build, reorder swap, step parsing, input rules
 //   · the ask strip's help_entry_id survives the feedback context whitelist
 //   · /help is a Hub route: URL ↔ nav both ways
@@ -16,7 +19,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  buildHelpTree, deletedRoots, moveSibling, stepsText, normalizeEntryInput,
+  buildHelpTree, deletedRoots, moveSibling, planReparent, reparentProblem, stepsText, normalizeEntryInput,
   helpMediaUrl, helpBreadcrumb, isHelpEditorRole, isMissingHelpTable, mediaLimitProblem,
   HELP_VIDEO_MAX_BYTES, HELP_IMAGE_MAX_BYTES, HELP_LIMITS,
 } from '@/lib/help-content'
@@ -130,7 +133,7 @@ describe('GET /api/help/entries', () => {
     const items = body.sections[0].children[0].children
     expect(items.map((i: any) => [i.title, i.status])).toEqual([['Turn on alerts', 'published'], ['Half written', 'draft']])
     expect(body.sections.map((s: any) => s.title)).toEqual(['Getting started', 'Home'])
-    expect(body.deleted).toEqual([{ id: 'i3', kind: 'item', title: 'Gone', deleted_at: '2026-09-01T00:00:00Z' }])
+    expect(body.deleted).toEqual([{ id: 'i3', kind: 'item', title: 'Gone', deleted_at: '2026-09-01T00:00:00Z', where: 'Getting started › Connect Jobber' }])
   })
 
   it('a super admin is an editor too', async () => {
@@ -164,6 +167,7 @@ describe('an owner cannot reach the authoring routes directly', () => {
       expect((await PATCH(req('PATCH', { title: 'Y' }), params)).status, `PATCH as ${role}`).toBe(403)
       expect((await DELETE(req('DELETE'), params)).status, `DELETE as ${role}`).toBe(403)
       expect((await MOVE(req('POST', { direction: 'up' }), params)).status, `move as ${role}`).toBe(403)
+      expect((await MOVE(req('POST', { parent_id: 't2' }), params)).status, `move-to as ${role}`).toBe(403)
       expect((await SIGN(req('POST', { name: 'a.mp4', type: 'video/mp4', size: 1000 }))).status, `sign as ${role}`).toBe(403)
     }
     // and nothing was written
@@ -176,6 +180,7 @@ describe('an owner cannot reach the authoring routes directly', () => {
     expect((await PATCH(req('PATCH', { title: 'Y' }), params)).status).toBe(401)
     expect((await DELETE(req('DELETE'), params)).status).toBe(401)
     expect((await MOVE(req('POST', { direction: 'up' }), params)).status).toBe(401)
+    expect((await MOVE(req('POST', { parent_id: 't2' }), params)).status).toBe(401)
     expect((await SIGN(req('POST', { name: 'a.mp4', type: 'video/mp4', size: 1000 }))).status).toBe(401)
   })
 })
@@ -261,6 +266,159 @@ describe('an editor writes', () => {
   })
 })
 
+// ─── move to another topic or section (FL-420) ───────────────────────
+//
+// A STATEFUL table behind the same double: updates really change the rows,
+// so a move or a delete can be followed by a GET and checked the way an
+// owner or an editor would see it.
+function liveTable(seed: any[]) {
+  const table = seed.map(r => ({ ...r, created_at: r.created_at ?? '2026-09-01T00:00:00Z' }))
+  h.state.respond = (ctx: any) => {
+    if (ctx.table !== 'help_entries') return { data: null, error: null }
+    const match = (r: any) => Object.entries(ctx.filters).every(([k, v]) => r[k] === v)
+      && Object.entries(ctx.isNull).every(([k, v]) => r[k] === v)
+    if (ctx.op === 'select') {
+      const rows = table.filter(match)
+      return { data: ctx.filters.id ? (rows[0] ?? null) : rows.map(r => ({ ...r })), error: null }
+    }
+    if (ctx.op === 'update') {
+      const hit = table.filter(match)
+      for (const r of hit) Object.assign(r, ctx.payload)
+      return { data: hit[0] ? { ...hit[0] } : null, error: null }
+    }
+    return { data: null, error: null }
+  }
+  return table
+}
+const moveTo = (id: string, parent_id: string) => MOVE(req('POST', { parent_id }), { params: { id } })
+const writesOf = () => h.state.calls.filter(c => c.op === 'update')
+
+describe('move to another topic or section', () => {
+  beforeEach(() => { h.state.role = 'admin'; h.state.user = { id: 'u-corp' } })
+
+  it('an ITEM moves to a topic in another section: it lands at the bottom, both topics are renumbered 0..n-1', async () => {
+    const table = liveTable([...ROWS,
+      row({ id: 'i4', kind: 'item', parent_id: 't2', title: 'Already here', position: 5 }),
+      row({ id: 'i5', kind: 'item', parent_id: 't2', title: 'Also here', position: 5, created_at: '2026-10-01T00:00:00Z' }),
+    ])
+    const res = await moveTo('i1', 't2')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ ok: true, moved: true, parent_id: 't2' })
+    const get = (id: string) => table.find(r => r.id === id)!
+    expect([get('i1').parent_id, get('i1').position]).toEqual(['t2', 2])
+    expect(get('i1').updated_by).toBe('u-corp')
+    expect([get('i4').position, get('i5').position]).toEqual([0, 1])   // two 5s come apart
+    expect(get('i2').position).toBe(0)                                  // the gap it left closes
+    expect(get('i3').position).toBe(2)                                  // a deleted row is left alone
+    // and the editor's tree shows it there, last
+    const body = await (await GET()).json()
+    const home = body.sections.find((s: any) => s.id === 's2')
+    expect(home.children[0].children.map((i: any) => i.title)).toEqual(['Already here', 'Also here', 'Turn on alerts'])
+    expect(body.sections[0].children[0].children.map((i: any) => i.title)).toEqual(['Half written'])
+  })
+
+  it('a TOPIC moves to another section, taking its items with it', async () => {
+    const table = liveTable(ROWS)
+    expect((await moveTo('t1', 's2')).status).toBe(200)
+    expect(table.find(r => r.id === 't1')).toMatchObject({ parent_id: 's2', position: 1 })
+    expect(table.find(r => r.id === 't2')!.position).toBe(0)
+    // its items did not change parent: they ride along under the topic
+    expect(table.filter(r => r.parent_id === 't1').map(r => r.id).sort()).toEqual(['i1', 'i2', 'i3'])
+    const body = await (await GET()).json()
+    expect(body.sections.find((s: any) => s.id === 's2').children.map((t: any) => t.title)).toEqual(['Empty topic', 'Connect Jobber'])
+    expect(body.sections.find((s: any) => s.id === 's2').children[1].children.map((i: any) => i.title)).toEqual(['Turn on alerts', 'Half written'])
+  })
+
+  // Each guard rail on its own: a refusal in words, a 400, and NOTHING written.
+  const refused = async (id: string, to: string, words: string, seed = ROWS) => {
+    liveTable(seed)
+    h.state.calls = []
+    const res = await moveTo(id, to)
+    expect(res.status, `${id} → ${to}`).toBe(400)
+    expect((await res.json()).error).toBe(words)
+    expect(writesOf(), `${id} → ${to} wrote`).toEqual([])
+  }
+
+  it('guard: a SECTION never moves into anything', async () => {
+    await refused('s1', 's2', 'A section can’t move into anything. Use Move up or Move down.')
+  })
+  it('guard: a topic goes only into a section — not into a topic', async () => {
+    await refused('t1', 't2', 'A topic can only go into a section.')
+  })
+  it('guard: an item goes only into a topic — not into a section', async () => {
+    await refused('i1', 's2', 'An item can only go into a topic.')
+  })
+  it('guard: an item cannot go into another item', async () => {
+    await refused('i1', 'i2', 'An item can only go into a topic.')
+  })
+  it('guard: nothing moves into itself', async () => {
+    await refused('t1', 't1', 'It can’t move into itself.')
+  })
+  it('guard: nothing moves into something inside itself', async () => {
+    // Only reachable if a row already sits under the wrong kind — the
+    // database CHECK allows a topic whose parent is an item. Moving that
+    // item into "its" topic would make a loop that hides both forever.
+    await refused('i1', 'tX', 'It can’t move into something inside itself.', [...ROWS,
+      row({ id: 'tX', kind: 'topic', parent_id: 'i1', title: 'Misfiled topic', position: 0 })])
+  })
+  it('guard: nothing moves into a deleted topic, or a topic inside a deleted section', async () => {
+    await refused('i1', 't2', 'That place is deleted. Restore it first.', ROWS.map(r => r.id === 't2' ? { ...r, deleted_at: '2026-12-01T00:00:00Z' } : r))
+    await refused('i1', 't2', 'That place is deleted. Restore it first.', ROWS.map(r => r.id === 's2' ? { ...r, deleted_at: '2026-12-01T00:00:00Z' } : r))
+  })
+  it('guard: not "into" the topic it is already in', async () => {
+    await refused('i1', 't1', 'It’s already in that topic.')
+  })
+  it('guard: a place that is not there', async () => {
+    await refused('i1', 'nope', 'That place isn’t there any more.')
+  })
+  it('a row that is not there is a 404; no parent_id is a 400', async () => {
+    liveTable(ROWS)
+    expect((await moveTo('nope', 't2')).status).toBe(404)
+    expect((await moveTo('i1', '')).status).toBe(400)
+    expect(writesOf()).toEqual([])
+  })
+
+  it('PATCH still cannot change a parent — only the move route can', async () => {
+    const table = liveTable(ROWS)
+    const res = await PATCH(req('PATCH', { title: 'Renamed', parent_id: 't2', kind: 'topic' }), { params: { id: 'i1' } })
+    expect(res.status).toBe(200)
+    expect(table.find(r => r.id === 'i1')).toMatchObject({ title: 'Renamed', parent_id: 't1', kind: 'item' })
+    expect(writesOf()[0].payload).not.toHaveProperty('parent_id')
+  })
+})
+
+// ─── delete a section, restore it ─────────────────────────────────────
+
+describe('deleting a section hides everything under it; restoring brings it all back', () => {
+  it('through the real routes, as an owner and as an editor would see it', async () => {
+    const table = liveTable(ROWS)
+    const view = async (role: string) => { h.state.role = role; return (await GET()).json() }
+    const before = { owner: await view('owner'), editor: await view('admin') }
+
+    h.state.role = 'admin'; h.state.user = { id: 'u-corp' }
+    expect((await DELETE(req('DELETE'), { params: { id: 's1' } })).status).toBe(200)
+    // ONE row was stamped; its topic and items were not touched
+    expect(table.filter(r => r.deleted_at).map(r => r.id).sort()).toEqual(['i3', 's1'])
+
+    const ownerAfter = await view('owner')
+    for (const gone of ['Getting started', 'Connect Jobber', 'Turn on alerts']) expect(JSON.stringify(ownerAfter)).not.toContain(gone)
+    const editorAfter = await view('admin')
+    expect(editorAfter.sections.map((s: any) => s.title)).toEqual(['Home'])
+    expect(JSON.stringify(editorAfter.sections)).not.toContain('Turn on alerts')
+    // Recently deleted lists the section once — not its topic and items as
+    // well — and the item deleted earlier inside it is folded in under it
+    expect(editorAfter.deleted.map((d: any) => d.id)).toEqual(['s1'])
+
+    expect((await PATCH(req('PATCH', { restore: true }), { params: { id: 's1' } })).status).toBe(200)
+    // everything is back exactly as it was, for both — apart from the
+    // section's own "last changed by / at" stamp, which restore writes
+    const unstamp = (v: any) => JSON.parse(JSON.stringify(v), (k, x) => (k === 'updated_at' || k === 'updated_by') ? undefined : x)
+    expect(unstamp(await view('owner'))).toEqual(unstamp(before.owner))
+    expect(unstamp(await view('admin'))).toEqual(unstamp(before.editor))
+    expect(table.filter(r => r.deleted_at).map(r => r.id)).toEqual(['i3'])
+  })
+})
+
 // ─── the upload gate ──────────────────────────────────────────────────
 
 describe('POST /api/help/media/sign', () => {
@@ -321,6 +479,23 @@ describe('lib/help-content', () => {
     const rows = ROWS.map(r => r.id === 's1' ? { ...r, deleted_at: '2026-09-01T00:00:00Z' } : r)
     expect(buildHelpTree(rows as any, { includeDrafts: true }).map(s => s.title)).toEqual(['Home'])
     expect(deletedRoots(rows as any).map(r => r.id)).toEqual(['s1'])
+  })
+
+  it('planReparent: the moved row goes last in its new level; both levels renumber 0..n-1; deleted rows are not written', () => {
+    const rows = [
+      { id: 'a', kind: 'item', parent_id: 'T1', position: 0 },
+      { id: 'b', kind: 'item', parent_id: 'T1', position: 4 },
+      { id: 'c', kind: 'item', parent_id: 'T1', position: 9 },
+      { id: 'x', kind: 'item', parent_id: 'T2', position: 3 },
+      { id: 'y', kind: 'item', parent_id: 'T2', position: 3, created_at: '2026-12-02' },
+      { id: 'z', kind: 'item', parent_id: 'T2', position: 1, deleted_at: '2026-12-01' },
+    ] as any
+    expect(planReparent(rows, 'b', 'T2')).toEqual([
+      { id: 'b', parent_id: 'T2', position: 2 },
+      { id: 'x', position: 0 }, { id: 'y', position: 1 },
+      { id: 'a', position: 0 }, { id: 'c', position: 1 },
+    ])
+    expect(reparentProblem(rows, 'b', 'T2')).toBe('That place isn’t there any more.') // T2 itself is not in this list
   })
 
   it('moveSibling swaps with the neighbour and returns null at the edge', () => {

@@ -268,6 +268,59 @@ export function moveSibling(siblings: HelpRow[], id: string, direction: 'up' | '
   return writes
 }
 
+// ── move to another topic or section ──────────────────────────────
+// The one way a row changes parent. PATCH still pins parent_id to what it
+// was; this is the controlled door, and every guard rail is here so the
+// route, the screen and the tests read one rule:
+//
+//   · a section never changes parent (sections have none)
+//   · a topic goes only under a section, an item only under a topic
+//   · never into itself or anything underneath it
+//   · never into a deleted row, or one hidden under a deleted row
+//   · never "into" the place it already is
+//
+// The database's help_entries_parent_rule CHECK covers only the first half
+// of the first rule: a section's parent is null, a topic's or item's is not.
+// It does NOT know what kind the parent is, so a topic under a topic or a
+// cycle would be accepted by the table. Hence these rules, here.
+export const HELP_PARENT_KIND: Record<HelpKind, HelpKind | null> = { section: null, topic: 'section', item: 'topic' }
+
+type MoveRow = Pick<HelpRow, 'id' | 'kind' | 'parent_id' | 'position'> & { deleted_at?: string | null; created_at?: string }
+
+export function reparentProblem(rows: MoveRow[], id: string, toParentId: string): string | null {
+  const byId = new Map(rows.map(r => [r.id, r]))
+  const row = byId.get(id)
+  if (!row || row.deleted_at) return 'That isn’t there any more.'
+  if (row.kind === 'section') return 'A section can’t move into anything. Use Move up or Move down.'
+  const dest = byId.get(toParentId)
+  if (!dest) return 'That place isn’t there any more.'
+  if (dest.id === row.id) return 'It can’t move into itself.'
+  // Walk up from the destination: meeting the row means the destination is
+  // underneath it; meeting a deleted row means the destination is hidden.
+  for (let p: MoveRow | undefined = dest; p; p = p.parent_id ? byId.get(p.parent_id) : undefined) {
+    if (p.id === row.id) return 'It can’t move into something inside itself.'
+    if (p.deleted_at) return 'That place is deleted. Restore it first.'
+  }
+  const want = HELP_PARENT_KIND[row.kind]
+  if (dest.kind !== want) return `${row.kind === 'item' ? 'An item' : 'A topic'} can only go into a ${want}.`
+  if (row.parent_id === dest.id) return `It’s already in that ${want}.`
+  return null
+}
+
+// The writes for a move: the row joins the BOTTOM of the destination, the
+// destination is renumbered 0..n-1 with it, and the level it left is
+// renumbered 0..n-1 to close the gap. Deleted rows keep their positions
+// (moveSibling ignores them the same way). Each write is { id, position }
+// plus parent_id on the row that moved.
+export function planReparent(rows: MoveRow[], id: string, toParentId: string): Array<{ id: string; position: number; parent_id?: string }> {
+  const row = rows.find(r => r.id === id)!
+  const order = (a: MoveRow, b: MoveRow) => (a.position - b.position) || String(a.created_at ?? '').localeCompare(String(b.created_at ?? ''))
+  const live = (parent: string | null) => rows.filter(r => !r.deleted_at && r.id !== id && (r.parent_id ?? null) === parent).sort(order)
+  const dest = live(toParentId).map((r, k) => ({ id: r.id, position: k }))
+  const source = live(row.parent_id ?? null).map((r, k) => ({ id: r.id, position: k }))
+  return [{ id, parent_id: toParentId, position: dest.length }, ...dest, ...source]
+}
+
 // The breadcrumb an ask carries into the feedback form — plain words, no
 // ids, so a triage reader sees "Getting started › Connect Jobber" today
 // without any change to the triage screen. Ids ride separately in context.

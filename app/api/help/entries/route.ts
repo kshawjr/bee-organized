@@ -6,7 +6,7 @@
 // WHO SEES WHAT is decided HERE, not in the browser. An owner's GET never
 // contains a draft item, and never an empty topic or section; an editor's
 // GET (super_admin / admin — the corp tier) contains everything, drafts
-// marked, plus the soft-deleted rows for the restore list. The plus buttons
+// marked, plus the soft-deleted rows for the Recently deleted list. The plus buttons
 // in the UI are a convenience on top of this, not the gate.
 //
 // Reads go through the service client after the role is read from the
@@ -17,7 +17,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
 import {
-  buildHelpTree, deletedRoots, isHelpEditorRole, isMissingHelpTable,
+  buildHelpTree, deletedRoots, helpBreadcrumb, isHelpEditorRole, isMissingHelpTable,
   normalizeEntryInput, HELP_NOT_SET_UP, type HelpRow,
 } from '@/lib/help-content'
 
@@ -50,7 +50,19 @@ export async function GET() {
 
   const rows = (data || []) as HelpRow[]
   const sections = buildHelpTree(rows, { includeDrafts: canEdit })
-  const deleted = canEdit ? deletedRoots(rows).map(r => ({ id: r.id, kind: r.kind, title: r.title, deleted_at: r.deleted_at })) : []
+  // Recently deleted: the top-most deleted rows, newest first, each with the
+  // place it was deleted from in words ("Clients › Lead Creation").
+  const byId = new Map(rows.map(r => [r.id, r]))
+  const whereOf = (r: HelpRow) => {
+    const path: HelpRow[] = []
+    for (let p = r.parent_id ? byId.get(r.parent_id) : undefined; p; p = p.parent_id ? byId.get(p.parent_id) : undefined) path.unshift(p)
+    return helpBreadcrumb(path)
+  }
+  const deleted = canEdit
+    ? deletedRoots(rows)
+      .sort((a, b) => String(b.deleted_at).localeCompare(String(a.deleted_at)))
+      .map(r => ({ id: r.id, kind: r.kind, title: r.title, deleted_at: r.deleted_at, where: whereOf(r) }))
+    : []
   return NextResponse.json({ sections, deleted, canEdit })
 }
 

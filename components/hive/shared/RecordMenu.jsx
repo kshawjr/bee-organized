@@ -92,7 +92,11 @@ function MenuPortal({ anchorRef, menuRef = null, onClose, children }) {
   )
 }
 
-export default function RecordMenu({ items = [], ariaLabel = 'Record actions' }) {
+// triggerSize: the ··· button's square, in px. 30 in a record masthead; the
+// Help editor's rows pass 44, the tap size every Help control has.
+// bare: no outline, shaded only while open — for a ··· repeated down a list,
+// where an outlined box on every row is heavier than the rows themselves.
+export default function RecordMenu({ items = [], ariaLabel = 'Record actions', triggerSize = 30, bare = false }) {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef(null)
   const rows = items.filter(Boolean)
@@ -115,9 +119,9 @@ export default function RecordMenu({ items = [], ariaLabel = 'Record actions' })
         onClick={(ev) => { ev.stopPropagation(); setOpen(v => !v) }}
         style={{
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-          width: '30px', height: '30px', flexShrink: 0,
-          borderRadius: T.radius.control, border: T.border.control,
-          background: open ? T.surface.hover : T.surface.raised,
+          width: `${triggerSize}px`, height: `${triggerSize}px`, flexShrink: 0,
+          borderRadius: T.radius.control, border: bare ? 'none' : T.border.control,
+          background: open ? T.surface.hover : (bare ? 'transparent' : T.surface.raised),
           color: T.ink.muted, cursor: 'pointer', fontFamily: 'inherit', padding: 0,
         }}>
         <IconDots size={16} />

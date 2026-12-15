@@ -21,14 +21,17 @@
 //                Fixed; for editors the open draft above them, editable
 //                inline, with the Slack preview + post. ?tab=new lands here.
 //
-// AUTHORING is a set of plus buttons, pencils and chevrons that only render
-// when `canEdit` is true (super_admin / corporate, and never under view-as).
+// AUTHORING is the plus buttons, one ··· menu per row, and the pencil on an
+// item's own page — all of it renders only when `canEdit` is true
+// (super_admin / corporate, and never under view-as).
 // The server is the real gate: an owner's GET never contains a draft and
 // every write route 403s them — see lib/beta-help-routes.test.ts.
 //
-// REORDER: up/down chevrons, one place per tap. DELETE: soft — the row is
-// stamped, disappears with everything under it, and sits in a "Deleted"
-// list at the bottom of the section view for editors, with Restore.
+// THE ROW MENU (FL-420, components/help/HelpRowActions): Move up, Move down,
+// Move to another topic/section (not on sections), Rename, Delete. DELETE is
+// soft — the row is stamped, disappears with everything under it, and sits
+// in "Recently deleted" at the bottom of the Help list for editors, with
+// Restore. The item page's pencil still opens the full edit form.
 //
 // NOTHING IN THIS FILE IS NAMED `top`. It is a browser global (window.top)
 // and shadowing it throws before the page runs — it bit the mockup.
@@ -40,6 +43,7 @@ import { T } from '@/components/hive/shared/tokens'
 import BeeLoader from '@/components/hive/shared/BeeLoader'
 import useIsMobile from '@/components/hive/shared/useIsMobile'
 import { IconPlus, IconPencil, IconChevronRight } from '@/components/ui/icons'
+import { HelpRowMenu, MoveToSheet, RenameSheet, DeleteSheet, RecentlyDeleted } from '@/components/help/HelpRowActions'
 import { CurrentUserContext } from '@/components/hive/shared/currentUserContext'
 import OwnerFeedbackScreen from '@/components/feedback/OwnerFeedbackScreen'
 import FeedbackCard, { isUnreadReply, seenSupported, useFeedbackCardHandlers } from '@/components/feedback/FeedbackCard'
@@ -64,16 +68,6 @@ function DraftChip() {
 const iconBtn = {
   width: '44px', height: '44px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
   background: 'transparent', border: 'none', color: T.ink.muted, cursor: 'pointer', padding: 0, borderRadius: T.radius.control,
-}
-
-function EditorControls({ onEdit, onUp, onDown, canUp, canDown, label }) {
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }} onClick={e => e.stopPropagation()}>
-      <button type="button" onClick={onUp} disabled={!canUp} aria-label={`Move ${label} up`} style={{ ...iconBtn, opacity: canUp ? 1 : 0.25 }}>▲</button>
-      <button type="button" onClick={onDown} disabled={!canDown} aria-label={`Move ${label} down`} style={{ ...iconBtn, opacity: canDown ? 1 : 0.25 }}>▼</button>
-      <button type="button" onClick={onEdit} aria-label={`Edit ${label}`} style={iconBtn}><IconPencil size={16} /></button>
-    </span>
-  )
 }
 
 // The dashed "+ Add …" row at the bottom of a list. Editors only.
@@ -201,6 +195,8 @@ export default function HelpScreen({
   const [view, setView] = useState({ sectionId: null, topicId: null, itemId: null })
   const [form, setForm] = useState(null) // { mode, kind, parentId, entry, breadcrumb }
   const [busy, setBusy] = useState(false)
+  const [sheet, setSheet] = useState(null) // { type: 'moveto' | 'rename' | 'delete', entry }
+  const [notice, setNotice] = useState(null)
   const askStripRef = useRef(null)
 
   useEffect(() => {
@@ -260,10 +256,20 @@ export default function HelpScreen({
     try {
       const res = await fetch(`/api/help/entries/${entry.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ restore: true }) })
       if (!res.ok) throw new Error()
+      setNotice(`${entry.title} is back`)
       await load()
     } catch { setError('Couldn’t restore that. Please try again.') }
     finally { setBusy(false) }
   }
+
+  const rowMenu = (entry, index, count) => (
+    <HelpRowMenu entry={entry} canUp={index > 0} canDown={index < count - 1}
+      onUp={() => move(entry, 'up')} onDown={() => move(entry, 'down')}
+      onMoveTo={() => setSheet({ type: 'moveto', entry })}
+      onRename={() => setSheet({ type: 'rename', entry })}
+      onDelete={() => setSheet({ type: 'delete', entry })} />
+  )
+  const sheetDone = async (message) => { setSheet(null); setNotice(message); await load() }
 
   const openAdd = (kind, parentId, breadcrumb) => setForm({ mode: 'add', kind, parentId, entry: null, breadcrumb })
   const openEdit = (entry, breadcrumb) => setForm({ mode: 'edit', kind: entry.kind, parentId: entry.parent_id, entry, breadcrumb })
@@ -289,7 +295,7 @@ export default function HelpScreen({
               <span style={{ display: 'block', fontSize: '13px', color: T.ink.quiet }}>{countItems(s)} {countItems(s) === 1 ? 'item' : 'items'}</span>
             </span>
             {canEdit
-              ? <EditorControls label={s.title} onEdit={() => openEdit(s, '')} onUp={() => move(s, 'up')} onDown={() => move(s, 'down')} canUp={i > 0} canDown={i < sections.length - 1} />
+              ? rowMenu(s, i, sections.length)
               : <span style={{ color: T.ink.quiet, paddingRight: '8px' }}><IconChevronRight size={16} /></span>}
           </div>
         ))}
@@ -298,17 +304,7 @@ export default function HelpScreen({
         )}
         {canEdit && <AddButton label="Add section" onClick={() => openAdd('section', null, '')} />}
       </div>
-      {canEdit && deleted.length > 0 && (
-        <div style={{ marginTop: '22px' }}>
-          <p style={{ fontSize: '12px', fontWeight: 600, letterSpacing: '0.6px', textTransform: 'uppercase', color: T.ink.muted, margin: '0 0 6px' }}>Deleted</p>
-          {deleted.map(d => (
-            <div key={d.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', minHeight: '44px', fontSize: '14px', color: T.ink.secondary }}>
-              <span style={{ flex: 1 }}>{d.title} <span style={{ color: T.ink.quiet }}>· {d.kind}</span></span>
-              <button type="button" onClick={() => restore(d)} className="bee-small-action" style={{ minHeight: '36px', padding: '6px 12px', background: T.surface.raised, border: T.border.control, borderRadius: T.radius.control, fontFamily: 'inherit', fontWeight: 600, color: T.ink.primary, cursor: 'pointer' }}>Restore</button>
-            </div>
-          ))}
-        </div>
-      )}
+      {canEdit && <RecentlyDeleted deleted={deleted} onRestore={restore} busy={busy} />}
     </>
   )
 
@@ -322,9 +318,9 @@ export default function HelpScreen({
       <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
         {section.children.map((t, ti) => (
           <div key={t.id} data-help-topic={t.id}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minHeight: '44px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minHeight: '44px', paddingRight: canEdit ? '7px' : 0 }}>
               <h3 style={{ flex: 1, fontSize: '13px', fontWeight: 600, letterSpacing: '0.6px', textTransform: 'uppercase', color: T.ink.muted, margin: 0 }}>{t.title}</h3>
-              {canEdit && <EditorControls label={t.title} onEdit={() => openEdit(t, helpBreadcrumb([section]))} onUp={() => move(t, 'up')} onDown={() => move(t, 'down')} canUp={ti > 0} canDown={ti < section.children.length - 1} />}
+              {canEdit && rowMenu(t, ti, section.children.length)}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {t.children.map((it, ii) => (
@@ -340,7 +336,7 @@ export default function HelpScreen({
                   </span>
                   <span style={{ fontSize: '14px', flexShrink: 0 }}>{it.media_kind === 'video' ? '🎥' : it.media_kind === 'image' ? '🖼️' : ''}</span>
                   {canEdit
-                    ? <EditorControls label={it.title} onEdit={() => openEdit(it, helpBreadcrumb([section, t]))} onUp={() => move(it, 'up')} onDown={() => move(it, 'down')} canUp={ii > 0} canDown={ii < t.children.length - 1} />
+                    ? rowMenu(it, ii, t.children.length)
                     : <span style={{ color: T.ink.quiet, paddingRight: '8px' }}><IconChevronRight size={16} /></span>}
                 </div>
               ))}
@@ -406,9 +402,19 @@ export default function HelpScreen({
               Help isn&rsquo;t set up yet — run migrations/help_entries.sql. Owners just see an empty list until then.
             </p>
           )}
+          {notice && canEdit && (
+            <p role="status" data-help-notice style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', color: T.ink.primary, background: T.surface.sunken, border: T.border.thin, padding: '6px 6px 6px 12px', borderRadius: T.radius.control, margin: '0 0 12px' }}>
+              <span style={{ flex: 1 }}>{notice}</span>
+              <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" style={{ minWidth: '36px', minHeight: '36px', border: 'none', background: 'transparent', color: T.ink.quiet, cursor: 'pointer', fontFamily: 'inherit' }}>✕</button>
+            </p>
+          )}
           {item ? renderItem() : section ? renderSection() : renderSections()}
         </>
       )}
+
+      {sheet?.type === 'moveto' && <MoveToSheet isMobile={isMobile} entry={sheet.entry} sections={sections} onClose={() => setSheet(null)} onDone={sheetDone} />}
+      {sheet?.type === 'rename' && <RenameSheet isMobile={isMobile} entry={sheet.entry} onClose={() => setSheet(null)} onDone={sheetDone} />}
+      {sheet?.type === 'delete' && <DeleteSheet isMobile={isMobile} entry={sheet.entry} onClose={() => setSheet(null)} onDone={sheetDone} />}
 
       {form && (
         <HelpEntryForm

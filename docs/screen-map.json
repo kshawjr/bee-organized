@@ -896,8 +896,8 @@
         "report a problem"
       ],
       "lines": [
-        95,
-        156
+        99,
+        160
       ]
     },
     {
@@ -3187,8 +3187,8 @@
       ],
       "note": "Authoring controls render only when canEdit (super_admin/corporate, never under view-as); the server filters drafts and 403s writes for everyone else. My requests mounts OwnerFeedbackScreen for franchise owner/manager and a list of the viewer’s own items for other roles; both render the one FeedbackCard. The ask strip (components/help/AskStrip.jsx) opens every Help level.",
       "lines": [
-        172,
-        424
+        166,
+        430
       ]
     },
     {
