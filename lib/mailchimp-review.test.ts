@@ -307,7 +307,9 @@ describe('A + F. nothing sends — by fingerprint', () => {
       expect(sha(at(SLICE5_DONE, f)), f).toBe(sha(then))
     }
     // and the files slice 6 did not need to touch are still exactly so today
-    for (const f of ['lib/mailchimp.ts', 'app/api/mailchimp/status/route.ts', 'lib/mailchimp-connection-state.ts', 'lib/mailchimp-rules.ts', 'lib/marketing-no-list.ts', 'lib/mailchimp-audience-look.ts']) {
+    // (app/api/mailchimp/status/route.ts left this list 2026-12-14: Kevin's
+    // ruling, its live answer is now the roll-out list, not his switch.)
+    for (const f of ['lib/mailchimp.ts', 'lib/mailchimp-connection-state.ts', 'lib/mailchimp-rules.ts', 'lib/marketing-no-list.ts', 'lib/mailchimp-audience-look.ts']) {
       expect(sha(read(f)), f).toBe(sha(at('d41e711', f)))
     }
   })

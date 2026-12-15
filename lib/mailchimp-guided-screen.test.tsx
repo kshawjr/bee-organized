@@ -180,10 +180,11 @@ describe('the overview: honest, not a guarantee', () => {
     await mount(a)
     expect(q('mcg-conditional')!.textContent).toBe('“Profile Quiz - Welcome Flow” is on, but it only emails people tagged “Profile Quiz”. Bee Hub won’t send that tag.')
   })
-  it('the switch off is said on the overview', async () => {
+  it('2026-12-14, FL-400: the overview never says sending isn’t switched on, whatever the old switch says', async () => {
     const a = api({ overview: { ...NEVER, live: false } })
     await mount(a)
-    expect(q('mcg-not-live')!.textContent).toContain('Sending to Mailchimp isn’t switched on for your location yet.')
+    expect(q('mcg-not-live')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/Sending to Mailchimp isn.t switched on|sent over yet: sending/)
   })
 })
 
@@ -342,10 +343,38 @@ describe('one step at a time', () => {
   it('bringing people in not switched on here: step 2 says so, and the rest still works', async () => {
     const a = api({ available: false })
     await mount(a)
-    expect(q('mcg-rough-in')!.textContent).toBe('Bringing people in from Mailchimp isn’t switched on for your location yet.')
+    // Kevin's words, 2026-12-14 (FL-400), exactly.
+    expect(q('mcg-rough-in')!.textContent).toBe('Nothing comes into Bee Hub from Mailchimp. That part isn’t open yet, and there’s nothing for you to do here.')
+    expect(q('mcg-rough-in')!.textContent).not.toMatch(/switched on/)
+    await walkTo(1); await click(q('mcg-next'))
+    // Kevin's words, 2026-12-14, exactly.
+    expect(q('mcg-import-off')!.textContent).toBe('Nothing comes into Bee Hub from Mailchimp, so there’s nothing to choose here. That part isn’t open yet.')
+    expect(q('mcg-import-off')!.textContent).not.toMatch(/switched on/)
+    expect(a.calls.some((c) => c.url.startsWith('/api/mailchimp/import?location_id'))).toBe(false)
+  })
+  // Kevin 2026-12-14: step 2's "Untick anyone" intro shows only when there
+  // is someone to tick; otherwise it contradicted the line beneath it.
+  const INTRO = 'These people are in your Mailchimp but not in Bee Hub. Untick anyone you want to leave out. Nobody is brought in until the last step.'
+  const step2 = () => host.querySelector('[data-testid="mcg-step-2"]')!.textContent || ''
+  it('step 2 intro: shown when there are people to tick', async () => {
+    await mount(api())
+    await walkTo(2)
+    expect(host.querySelectorAll('[data-testid="mci-review"] input[type="checkbox"]:not([disabled])').length).toBeGreaterThan(0)
+    expect(step2()).toContain(INTRO)
+  })
+  it('step 2 intro: hidden when bringing people in is not open', async () => {
+    await mount(api({ available: false }))
     await walkTo(1); await click(q('mcg-next'))
     expect(q('mcg-import-off')).toBeTruthy()
-    expect(a.calls.some((c) => c.url.startsWith('/api/mailchimp/import?location_id'))).toBe(false)
+    expect(step2()).not.toContain('Untick anyone')
+    expect(step2()).not.toContain('These people are in your Mailchimp')
+  })
+  it('step 2 intro: hidden when the import is open but nobody is new', async () => {
+    await mount(api({ importModel: { ...EMPTY_IMPORT } }))
+    await walkTo(2)
+    expect(host.querySelector('[data-testid="mci-review"]')).toBeTruthy()
+    expect(step2()).not.toContain('Untick anyone')
+    expect(step2()).not.toContain('These people are in your Mailchimp')
   })
   it('a different list starts the later steps again', async () => {
     const onListChanged = vi.fn()
@@ -488,13 +517,15 @@ describe('the last step: what slices 6 and 7 proved still holds', () => {
     expect(finishLabel(0, 0)).toBeNull()
     expect(finishLabel(0, 0, true)).toBe('Finish set-up')
   })
-  it('the switch off: nothing is sent and it says why', async () => {
-    const a = api({ overview: { ...NEVER, live: false }, available: false })
-    await mount(a)
-    await walkTo(1); await click(q('mcg-next')); await click(q('mcg-next')); await click(q('mc-done'))
-    expect(q('mcg-out-count')!.textContent).toContain('sending to Mailchimp isn’t switched on')
-    expect(q('mcg-finish')!.disabled).toBe(true)
-    expect(a.of('/api/mailchimp/sync')).toEqual([])
+  it('2026-12-14, FL-400: an overview that says not live (or none at all) never shows "isn’t switched on"; the server is asked and answers', async () => {
+    for (const overview of [{ ...NEVER, live: false }]) {
+      const a = api({ overview, available: false })
+      await mount(a)
+      await walkTo(1); await click(q('mcg-next')); await click(q('mcg-next')); await click(q('mc-done'))
+      expect(document.body.textContent).not.toMatch(/Sending to Mailchimp isn.t switched on|sent over yet: sending/)
+      expect(a.of('/api/mailchimp/sync')).toHaveLength(1)
+      expect(q('mcg-out-count')!.textContent).toMatch(/Send .* over to/)
+    }
   })
   it('finish words: a stopped-partway send, Mailchimp turning people down, and the end only when it really ran to the end', () => {
     const f = finishLines(null, { ran: true, complete: false, pushed: 10, already: 1, failed: 2, held_back: 0, remaining: 5, tags_held: [] }, 'Friends')

@@ -462,7 +462,7 @@ async function runLocation(locationUuid: string, changedKeys: string[], sentByRe
     .select('id, location_id, mailchimp_connected, mailchimp_access_token, mailchimp_server_prefix, mailchimp_list_id, mailchimp_sync_live, mailchimp_first_sync_at')
     .eq('id', locationUuid).maybeSingle()
   if (locErr) { holdAll(changedKeys, 'mailchimp_unreadable'); return out }
-  if (!locationReady(loc)) return 'not_ready'
+  if (!locationReady(loc, open)) return 'not_ready'
   const token = String(loc.mailchimp_access_token)
   const prefix = String(loc.mailchimp_server_prefix)
   const listId = String(loc.mailchimp_list_id)

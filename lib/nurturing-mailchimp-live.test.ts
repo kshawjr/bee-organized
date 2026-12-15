@@ -165,11 +165,19 @@ describe('the grey icon: Mailchimp only, archive and put back', () => {
       expect(lead('U').mailchimp_choice).toBe('out')
     }
   })
-  it('grey where sending is off or not connected: saved in Bee Hub, nothing written to Mailchimp', async () => {
-    world([person('A')], { mailchimp_sync_live: false })
+  it('grey where Mailchimp is not connected: saved in Bee Hub, nothing written to Mailchimp', async () => {
+    world([person('A')], { mailchimp_connected: false })
     const mc = mailchimp({ 'a@example.com': 'subscribed' })
     expect(await greyIcon('A', 'icon', 'u1', mc.deps())).toMatchObject({ ok: true, mailchimp: 'not_asked' })
     expect(mc.s.calls).toHaveLength(0)
+  })
+  it('2026-12-14: Kevin\'s old switch off no longer stops the grey reaching Mailchimp at a roll-out location', async () => {
+    world([person('A', { mailchimp_status: 'subscribed' })], { mailchimp_sync_live: false })
+    const mc = mailchimp({ 'a@example.com': 'subscribed' })
+    const r = await greyIcon('A', 'icon', 'u1', mc.deps())
+    expect(r).toMatchObject({ ok: true })
+    expect((r as any).mailchimp).not.toBe('not_asked')
+    expect(mc.s.calls.length).toBeGreaterThan(0)
   })
   it('light it again: Bee Hub restores exactly the person it archived (PUT, behind every lock)', async () => {
     world([person('A', { mailchimp_status: 'subscribed' })])

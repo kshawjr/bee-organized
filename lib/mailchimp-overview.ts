@@ -28,6 +28,7 @@
 // is a record only; nothing reads it to decide who is sent.
 
 import { supabaseService } from './supabase-service'
+import { mailchimpSendingOn } from './mailchimp-rollout'
 import { apiBase } from './mailchimp'
 import { scrub } from './mailchimp-audience-look'
 import { readFlows, HOW_TO_PAUSE, type FlowsRead, type Flow } from './mailchimp-flows'
@@ -40,7 +41,8 @@ export const FIRST_SYNC_COLUMN = 'mailchimp_first_sync_at'
 export type OverviewFlow = { name: string; status: string; subjects: string[] }
 
 export type Overview = {
-  live: boolean                       // Kevin's switch
+  live: boolean                       // may Bee Hub send here (the roll-out list, mailchimpSendingOn)
+  switchOn: boolean                   // Kevin's old hand switch, shown, never a gate (2026-12-14)
   synced: boolean                     // the first sync fully finished (mailchimp_first_sync_at)
   lastSyncedAt: string | null         // the newest time a person was added or found in Mailchimp
   reviewed: boolean                   // Done was pressed (mailchimp_review_done_at)
@@ -132,7 +134,7 @@ export async function loadOverview(locationUuid: string, deps: Deps = {}): Promi
 
   return {
     ok: true,
-    overview: { live: loc.mailchimp_sync_live === true, synced, lastSyncedAt, reviewed, refusedCount, audienceCount, flows, howToPause: HOW_TO_PAUSE },
+    overview: { live: mailchimpSendingOn(loc.id), switchOn: loc.mailchimp_sync_live === true, synced, lastSyncedAt, reviewed, refusedCount, audienceCount, flows, howToPause: HOW_TO_PAUSE },
   }
 }
 

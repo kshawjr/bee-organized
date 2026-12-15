@@ -50,6 +50,13 @@ import {
 const n = (x) => Number(x || 0).toLocaleString('en-US')
 
 export const HONEST_LINE = 'This check is for right now. Bee Hub checks again just before anyone is sent, so if a Mailchimp email is switched back on in the meantime, it will stop then.'
+// Step 0, where bringing people in from Mailchimp is not open (the import
+// pilot, lib/mailchimp-pull-pilot.ts). Kevin's words, 2026-12-14: "isn’t
+// switched on" sent Tara looking for something to flip (FL-400).
+export const IMPORT_NOT_OPEN_LINE = 'Nothing comes into Bee Hub from Mailchimp. That part isn’t open yet, and there’s nothing for you to do here.'
+// Step 2, the same case, Kevin's words 2026-12-14.
+export const IMPORT_NOT_OPEN_STEP2 = 'Nothing comes into Bee Hub from Mailchimp, so there’s nothing to choose here. That part isn’t open yet.'
+export const STEP2_INTRO = 'These people are in your Mailchimp but not in Bee Hub. Untick anyone you want to leave out. Nobody is brought in until the last step.'
 export const PAUSE_HOW = 'In Mailchimp, open Automations, find this name, then choose the arrow on the right of its row and Pause.'
 export const CHANGED_WORDS = 'Something changed since you looked, so nothing was done yet. Here are the new numbers.'
 
@@ -171,7 +178,6 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
   const [checkedAgain, setCheckedAgain] = useState(false)
   const check = emailCheck(ov)
   const safe = check.kind === 'clear'
-  const live = ov && ov.live === true
   const list = (listName || '').trim() || 'your Mailchimp list'
 
   // Is bringing people in switched on here? (Pilot locations only.)
@@ -264,8 +270,8 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
       const inc = im ? incomingNumbers(im.j.model) : { bringing: 0, leftOut: 0 }
       const ids = im ? tickedToBringIn(im.j.model) : []
       const outRough = outgoingNumbers(rv.j.model)
-      // Ask the sending code whenever sending is switched on — even with
-      // nobody to send: the first send always answers with a question (never
+      // Always ask the sending code (2026-12-14: no hand switch to wait on;
+      // the server checks the roll-out list itself) — even with nobody to send: the first send always answers with a question (never
       // a send) and the owner's yes is what finishes the set-up (2026-11-27).
       // The flow check again, fresh: while a flow is live, or Mailchimp can't
       // be read, nothing at all is done here — the design's one off button.
@@ -273,7 +279,7 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
       const now = emailCheck(fresh.ok ? fresh.j : null)
       if (now.kind === 'live') hold = { kind: 'live', flows: now.flows }
       else if (now.kind === 'unreadable') hold = { kind: 'unreadable' }
-      if (!hold && live) {
+      if (!hold) {
         const s = await getJson(doFetch, '/api/mailchimp/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location_id: locationId }) })
         if (!s.ok) { setAsk({ error: 'Bee Hub couldn’t check just now. Nothing was sent. Please try again in a few minutes.' }); return }
         if (s.j.reason === 'needs_confirmation' && s.j.confirm) confirm = s.j.confirm
@@ -284,7 +290,7 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
       }
       setAsk({ incoming: inc.bringing, ids, leftIn: inc.leftOut, outgoing: confirm ? Number(confirm.count) : 0, outRough, confirm, hold })
     } catch { setAsk({ error: 'Bee Hub couldn’t check just now. Nothing was done. Please try again in a few minutes.' }) }
-  }, [locationId, canImport, live])
+  }, [locationId, canImport])
   useEffect(() => { if (place.step === STEP_COUNT && canImport !== null && !result) loadAsk() }, [place.step, canImport])
 
   async function finish() {
@@ -321,6 +327,10 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
 
   // ── The direction picture's numbers: the headline numbers only ──
   const [liveIn, setLiveIn] = useState(null)    // step 2's own count, as ticks change
+  // Step 2's people who can be ticked at all. Its intro ("Untick anyone…")
+  // shows only when this is above 0: Kevin 2026-12-14, it contradicted the
+  // nothing-to-choose line beneath it.
+  const [tickable, setTickable] = useState(null)
   const [liveOut, setLiveOut] = useState(null)  // step 3's own count, as ticks change
   const roughIn = !rough ? null : rough.incoming === 'off' ? 0 : typeof rough.incoming === 'object' ? rough.incoming.bringing : null
   const roughOut = !rough ? null : typeof rough.outgoing === 'object' ? rough.outgoing.sending : null
@@ -332,7 +342,7 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
     if (result) return { active, ...flowFinish(result.inn, result.out) }
     if (step === STEP_COUNT) {
       if (!ask || ask.loading || ask.error) return { active, incoming: null, outgoing: null }
-      return { active, incoming: ask.incoming, outgoing: ask.hold || !live ? 0 : ask.outgoing }
+      return { active, incoming: ask.incoming, outgoing: ask.hold ? 0 : ask.outgoing }
     }
     if (step === 2) return { active, incoming: canImport === false ? 0 : liveIn, outgoing: roughOut }
     if (step === 3) return { active, incoming: roughIn, outgoing: liveOut }
@@ -377,7 +387,7 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
           <div style={{ borderTop: rule, borderBottom: rule }}>
             <p data-testid="mcg-rough-in" style={{ padding: '20px 0', borderBottom: rule, fontSize: '16px', lineHeight: 1.6 }}>
               {!rough ? 'Counting the people in your Mailchimp…'
-                : rough.incoming === 'off' ? 'Bringing people in from Mailchimp isn’t switched on for your location yet.'
+                : rough.incoming === 'off' ? IMPORT_NOT_OPEN_LINE
                 : rough.incoming === 'failed' ? 'Bee Hub couldn’t count the people in your Mailchimp just now.'
                 : <>About <strong style={{ fontSize: '20px', color: T.primary }}>{n(rough.incoming.bringing)}</strong> {rough.incoming.bringing === 1 ? 'person' : 'people'} in your Mailchimp {rough.incoming.bringing === 1 ? 'isn’t' : 'aren’t'} in Bee Hub yet.</>}
             </p>
@@ -392,7 +402,6 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
           )}
           <EmailCheckBox check={check} onCheck={checkAgain} checking={checking} status={checkedAgain && !checking ? stillWords : null} />
           <p data-testid="mcg-honest" style={muted}>{HONEST_LINE}</p>
-          {!live && <Amber testid="mcg-not-live">Sending to Mailchimp isn’t switched on for your location yet. You can get everything ready; we’ll let you know when it’s on.</Amber>}
           <div><Btn variant="primary" data-testid="mcg-begin" disabled={!safe} onClick={() => move(nextPlace(place))}>Let’s begin</Btn></div>
         </div>
       )}
@@ -427,11 +436,11 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
       {/* ── Step 2 ── */}
       {step === 2 && (
         <div data-testid="mcg-step-2" style={{ display: 'grid', gap: '20px' }}>
-          <Head title="Who comes into Bee Hub?" line="These people are in your Mailchimp but not in Bee Hub. Untick anyone you want to leave out. Nobody is brought in until the last step." />
+          <Head title="Who comes into Bee Hub?" line={canImport === true && tickable > 0 ? STEP2_INTRO : null} />
           {canImport === null ? <p style={muted}>Checking…</p>
-            : canImport ? <MailchimpImportScreen locationId={locationId} fetchImpl={fetchImpl} embed={{ onBack: () => move(backPlace(place)), onNext: () => move(nextPlace(place)), onCount: setLiveIn }} />
+            : canImport ? <MailchimpImportScreen locationId={locationId} fetchImpl={fetchImpl} embed={{ onBack: () => move(backPlace(place)), onNext: () => move(nextPlace(place)), onCount: setLiveIn, onTickable: setTickable }} />
             : <>
-                <p data-testid="mcg-import-off" style={muted}>Bringing people in from Mailchimp isn’t switched on for your location yet, so there’s nothing to choose here.</p>
+                <p data-testid="mcg-import-off" style={muted}>{IMPORT_NOT_OPEN_STEP2}</p>
                 <div data-mcg-actions>
                   <Btn variant="outline" data-testid="mcg-back" onClick={() => move(backPlace(place))}>Back</Btn>
                   <Btn variant="primary" data-testid="mcg-next" onClick={() => move(nextPlace(place))}>Next</Btn>
@@ -475,7 +484,6 @@ export default function MailchimpGuidedSetup({ locationId, accountName, listName
                   </p>
                   <p data-testid="mcg-out-count" style={{ padding: '20px 0', fontSize: '20px', lineHeight: 1.4, fontWeight: 700, color: T.primary }}>
                     {ask.hold ? 'Nobody can be sent over yet.'
-                      : !live ? 'Nobody can be sent over yet: sending to Mailchimp isn’t switched on for your location.'
                       : ask.outgoing > 0 ? `Send ${peopleWords(ask.outgoing)} over to ${list}.` : `Nobody needs sending over to ${list}.`}
                   </p>
                 </div>

@@ -56,8 +56,9 @@ export async function greyIcon(leadId: string, how: IconHow, by: string | null, 
   const k = emailKey(lead.email)
   if (!k || !mailchimpOpenFor(lead.location_uuid)) return { ok: true, archived: false, mailchimp: 'not_asked' }
   const { data: loc } = await db.from('locations').select('mailchimp_connected, mailchimp_access_token, mailchimp_server_prefix, mailchimp_list_id, mailchimp_sync_live').eq('id', lead.location_uuid).maybeSingle()
-  // Kevin's switch off, or no connection: Bee Hub writes nothing to Mailchimp.
-  if (!loc || !loc.mailchimp_connected || !loc.mailchimp_access_token || !loc.mailchimp_server_prefix || !loc.mailchimp_list_id || !loc.mailchimp_sync_live) return { ok: true, archived: false, mailchimp: 'not_asked' }
+  // No connection: Bee Hub writes nothing to Mailchimp. (The roll-out list is
+  // asked above; Kevin's switch no longer gates, 2026-12-14.)
+  if (!loc || !loc.mailchimp_connected || !loc.mailchimp_access_token || !loc.mailchimp_server_prefix || !loc.mailchimp_list_id) return { ok: true, archived: false, mailchimp: 'not_asked' }
   const doFetch = deps.fetchImpl || ((u: string, i: any) => fetch(u, i) as any)
   const sleep = deps.sleep || ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const base = apiBase(loc.mailchimp_server_prefix)

@@ -12,8 +12,9 @@
 // one PUT at a time. It now sends the people the owner ticked on "Who goes to
 // Mailchimp" (slice 5), in batches. In order, every time:
 //
-// 1. KEVIN'S SWITCH, before anything else. mailchimp_sync_live is the
-//    fail-closed per-location switch, flipped by hand. Off means this returns a
+// 1. THE ROLL-OUT LIST, before anything else (lib/mailchimp-rollout.ts
+//    mailchimpSendingOn; until 2026-12-14 this was Kevin's hand switch,
+//    mailchimp_sync_live, which no longer gates). Not on it means this returns a
 //    zero report and makes NO request at all. Same for a missing connection or
 //    audience. It lives here, not in a screen or a route, so a bare POST cannot
 //    get round it.
@@ -83,7 +84,7 @@ import { isIncluded, matchedByPhone } from './mailchimp-review'
 import { emailKey } from './mailchimp-rules'
 import { scrub } from './mailchimp-audience-look'
 import { saidNoHistoryState, SAID_NO_READ_PENDING_WORDS } from './mailchimp-said-no'
-import { mailchimpOpenFor } from './mailchimp-rollout'
+import { mailchimpOpenFor, mailchimpSendingOn } from './mailchimp-rollout'
 import { DUPLICATE_REASONS, foldActivity, nurturingVerdict } from './network/nurturing'
 import { buyerTag, stageTag } from './mailchimp-status-tags'
 import { restoreArchivedMember, BEE_HUB_ARCHIVED } from './mailchimp-member-archive'
@@ -253,8 +254,9 @@ export async function syncWebsiteLeadsToMailchimp(
   if (locErr || !loc) return refuse('location_not_found')
   if (!loc.mailchimp_connected || !loc.mailchimp_access_token || !loc.mailchimp_server_prefix) return refuse('not_connected')
   if (!loc.mailchimp_list_id) return refuse('no_audience')
-  // False means false — nothing is sent, nothing is read.
-  if (!loc.mailchimp_sync_live) return refuse('sync_not_enabled')
+  // Not on the roll-out list: nothing is sent, nothing is read. (Was Kevin's
+  // switch, mailchimp_sync_live, until 2026-12-14 — see mailchimpSendingOn.)
+  if (!mailchimpSendingOn(loc.id)) return refuse('sync_not_enabled')
 
   // ── 1b. The full read of old unsubscribes, before any FIRST sync ──
   // (lib/mailchimp-said-no.ts, Kevin 2026-12-10). Until every unsubscribed and
@@ -902,7 +904,6 @@ export async function addOneLeadToMailchimp(leadId: string, deps: Deps = {}): Pr
     if (locErr || !loc) return out('not_found')
     if (!loc.mailchimp_connected || !loc.mailchimp_access_token || !loc.mailchimp_server_prefix) return out('not_connected')
     if (!loc.mailchimp_list_id) return out('no_audience')
-    if (!loc.mailchimp_sync_live) return out('sync_not_enabled')
     if (!loc.mailchimp_first_sync_at) return out('setup_not_finished')
     const token = loc.mailchimp_access_token as string
     const prefix = loc.mailchimp_server_prefix as string

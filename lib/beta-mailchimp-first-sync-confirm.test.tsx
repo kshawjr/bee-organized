@@ -205,13 +205,17 @@ function cardFetch(opts: { live?: boolean | 'fail'; syncReplies?: any[] }) {
 const syncCalls = () => fetchMock.mock.calls.filter((c: any[]) => String(c[0]) === '/api/mailchimp/sync')
 
 describe('the "not switched on yet" line', () => {
-  it('shows under a connected card when sending is off', async () => {
+  it('2026-12-14, FL-400: the guided set-up never says "isn’t switched on", even when the overview says not live; nothing is sent from the overview', async () => {
     fetchMock = cardFetch({ live: false }); vi.stubGlobal('fetch', fetchMock)
     await mountCard(READY)
-    // 2026-11-26: a never-sent location gets the guided set-up; its overview
-    // says so, and nothing is sent (the last step's button stays off — pinned
-    // in lib/mailchimp-guided-screen.test.tsx, "the switch off").
-    expect(container.querySelector('[data-testid="mcg-not-live"]')?.textContent).toMatch(/isn.t switched on for your location yet/)
+    expect(container.querySelector('[data-testid="mcg-not-live"]')).toBeNull()
+    // The guided set-up itself. (The card's own NOT_LIVE_COPY line below it
+    // follows /api/mailchimp/status, whose live is the roll-out list itself
+    // since 2026-12-14, so a roll-out location never gets it; faked off here.)
+    const guided = container.querySelector('[data-mcg]')
+    expect(guided).not.toBeNull()
+    const hit = (guided!.textContent || '').match(/.{0,80}(Sending to Mailchimp isn.t switched on|sent over yet: sending).{0,80}/)
+    expect(hit?.[0] ?? null).toBeNull()
     expect(fetchMock.mock.calls.filter((c: any[]) => String(c[0]) === '/api/mailchimp/sync')).toHaveLength(0)
     unmount()
   })

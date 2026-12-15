@@ -23,6 +23,7 @@
 // ─────────────────────────────────────────────────────────────
 
 import { supabaseService } from './supabase-service'
+import { mailchimpSendingOn } from './mailchimp-rollout'
 import { ADD_ONE_WORDS, type AddOneOutcome, type AddOneResult } from './mailchimp-sync'
 import { BEE_HUB_ARCHIVED } from './mailchimp-member-archive'
 import { WAIT_DAYS, KEEPS_TRYING_OUTCOMES, STOPS_AT_ONCE_OUTCOMES, NOT_HELD_OUTCOMES, willKeepTrying } from './mailchimp-wait-rules'
@@ -99,9 +100,9 @@ export async function recordTry(leadId: string, result: AddOneResult | null, dep
   return mark
 }
 
-/** Can this location send at all? The same five checks the add makes, plus the set-up. */
-export function locationReady(loc: any): boolean {
-  return !!(loc && loc.mailchimp_connected && loc.mailchimp_access_token && loc.mailchimp_server_prefix && loc.mailchimp_list_id && loc.mailchimp_sync_live && loc.mailchimp_first_sync_at)
+/** Can this location send at all? The roll-out list, the connection, the audience, and the set-up finished. */
+export function locationReady(loc: any, sendingOn: (id: string) => boolean = mailchimpSendingOn): boolean {
+  return !!(loc && loc.mailchimp_connected && loc.mailchimp_access_token && loc.mailchimp_server_prefix && loc.mailchimp_list_id && sendingOn(loc.id) && loc.mailchimp_first_sync_at)
 }
 
 export type WaitingPerson = { id: string; name: string | null; email: string | null; state: 'waiting' | 'gave_up'; reason: AddOneOutcome | null; why: string; since: string | null; giveUpAt: string | null }

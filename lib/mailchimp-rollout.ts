@@ -29,6 +29,22 @@ export function mailchimpOpenFor(locationUuid: unknown): boolean {
   return typeof locationUuid === 'string' && Object.prototype.hasOwnProperty.call(MAILCHIMP_OPEN_LOCATIONS, locationUuid)
 }
 
+// MAY BEE HUB SEND TO THIS LOCATION'S MAILCHIMP? (Kevin, 2026-12-14.) The
+// roll-out list alone. mailchimp_sync_live, the switch Kevin set by hand per
+// location, no longer gates anything: Tara at Northwest Arkansas reached the
+// last step, read "isn't switched on", disconnected and reconnected to fix it,
+// and Disconnect wipes the switch, so she landed back on the same words.
+// Kevin gave up his own checkpoint before each location's first send, knowingly.
+// What still stands in front of a first send, untouched: this list (server
+// side, here), the full read of old unsubscribes for that exact audience
+// (lib/mailchimp-said-no.ts, 'said_no_read_pending'), the journey lock
+// (lib/mailchimp-flows.ts), the review and the owner's own confirmation.
+// The column is still read and shown (the overview's switchOn); it is not a gate.
+// Every place that used to ask the switch asks this instead.
+export function mailchimpSendingOn(locationUuid: unknown): boolean {
+  return mailchimpOpenFor(locationUuid)
+}
+
 // The card's one line while it is greyed: what it WILL do, like the other
 // roadmap cards.
 export const MAILCHIMP_SOON_DESC = 'Keep your Mailchimp audience and your clients in step.'

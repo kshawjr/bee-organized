@@ -144,7 +144,9 @@ describe('mailchimp_sync_live is read-only to an owner', () => {
     expect(code).not.toMatch(/export async function (POST|PUT|PATCH|DELETE)/)
     expect(code).not.toMatch(/\.update\(|\.insert\(|\.upsert\(/)
     expect(code).not.toMatch(/mailchimp_access_token|mailchimp_server_prefix/)
-    expect(code).toMatch(/live: data\.mailchimp_sync_live === true/)
+    // 2026-12-14: live is the roll-out list; the switch is only read back.
+    expect(code).toMatch(/live: mailchimpSendingOn\(target\.locationUuid\)/)
+    expect(code).toMatch(/switch_on: data\.mailchimp_sync_live === true/)
   })
 
   it('the server never selects it into a client payload', () => {

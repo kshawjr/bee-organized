@@ -4,8 +4,9 @@
 // caller's location yet? Without it, a connected owner looked at a card that
 // said nothing about what happens next — for six weeks, in Chattanooga's case.
 //
-// It READS mailchimp_sync_live and returns it as { live }. It cannot set it:
-// that switch stays Kevin's, by hand, per location. Same resolveMailchimpTarget
+// { live } is the roll-out list (mailchimpSendingOn) since 2026-12-14, when
+// Kevin's hand switch, mailchimp_sync_live, stopped gating; the switch is still
+// read and returned as { switch_on }, and nothing here can set it. Same resolveMailchimpTarget
 // guard as every other Mailchimp route — super_admin may name a location,
 // admin/owner get their own, everyone else is refused.
 //
@@ -15,6 +16,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase-server'
 import { supabaseService } from '@/lib/supabase-service'
+import { mailchimpSendingOn } from '@/lib/mailchimp-rollout'
 import { resolveMailchimpTarget, targetFailureResponse } from '@/lib/mailchimp-oauth-guard'
 
 export const runtime = 'nodejs'
@@ -42,5 +44,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'location not found' }, { status: 404 })
   }
 
-  return NextResponse.json({ live: data.mailchimp_sync_live === true })
+  // live = may Bee Hub send here: the roll-out list (lib/mailchimp-rollout.ts
+  // mailchimpSendingOn). Kevin's hand switch is returned as switch_on for
+  // reading only; it stopped gating on 2026-12-14.
+  return NextResponse.json({ live: mailchimpSendingOn(target.locationUuid), switch_on: data.mailchimp_sync_live === true })
 }

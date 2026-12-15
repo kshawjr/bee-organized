@@ -167,6 +167,10 @@ export default function MailchimpImportScreen({ locationId, onClose, fetchImpl, 
   // Inside the guided path, the direction picture shows this headline number.
   const onCount = embed && embed.onCount
   useEffect(() => { if (onCount && tally) onCount(tally.bringing) }, [tally])
+  // And how many could be ticked at all, so the guided path knows whether
+  // its "Untick anyone" intro means anything.
+  const onTickable = embed && embed.onTickable
+  useEffect(() => { if (onTickable && model) onTickable(model.create.length) }, [model])
 
   async function save(scope, key, choice, undo) {
     setSaveErr(null)
